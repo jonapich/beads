@@ -33,11 +33,20 @@ func runQuickProxiedServer(cmd *cobra.Command, ctx context.Context, args []strin
 		return HandleError("proxied-server UOW provider not initialized")
 	}
 
+	// approval.required: a non-exempt bead starts pending the user's approval
+	// (or already approved, with --approved).
+	approved, _ := cmd.Flags().GetBool("approved")
+	labels, metadata, err := stampApprovalOnCreate(labels, nil, types.IssueType(issueType), false, approved)
+	if err != nil {
+		return HandleError("%v", err)
+	}
+
 	issue := &types.Issue{
 		Title:     title,
 		Status:    types.StatusOpen,
 		Priority:  priority,
 		IssueType: types.IssueType(issueType).Normalize(),
+		Metadata:  metadata,
 	}
 
 	res, err := uow.RunTxResult(ctx, uowProvider, func(ctx context.Context, uw uow.UnitOfWork) (*types.Issue, string, error) {

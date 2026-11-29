@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/steveyegge/beads/internal/remedy"
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/storage/uow"
 	"github.com/steveyegge/beads/internal/types"
@@ -220,6 +221,14 @@ func proxiedUpdateTarget(ctx context.Context, id string, in *updateInput) (*type
 		return nil, &updateIDFailure{ID: id, Error: fmt.Sprintf("resolving issue: %v", err)}, nil
 	}
 	current := &details.Issue
+	// A bead awaiting the user's approval can't be claimed yet. Only the claim
+	// is gated; other edits go through. Nothing is written.
+	if in.claim {
+		if refusal := approvalClaimRefusal(id, details.Labels); refusal != nil {
+			fmt.Fprintf(os.Stderr, "Error claiming %s: %s\n", id, remedy.PrintedMessage(refusal))
+			return nil, &updateIDFailure{ID: id, Error: refusal.Error()}, nil
+		}
+	}
 	// The template guard is the role's, enforced inside the mutation;
 	// proxiedUpdateFailure prints its refusal as this route always did.
 	// bd-98s5c: an unguarded assignee update must not silently overwrite

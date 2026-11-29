@@ -387,6 +387,12 @@ func buildMarkdownBatchRequest(templates []*IssueTemplate, in createInput) (issu
 		if err != nil {
 			return issueops.CreateBatchRequest{}, HandleError("template %q: %v", template.Title, err)
 		}
+		// approval.required: each non-exempt template starts pending the user's
+		// approval (or already approved, with --approved).
+		labels, metadata, err := stampApprovalOnCreate(template.Labels, nil, template.IssueType, ephemeral, in.approved)
+		if err != nil {
+			return issueops.CreateBatchRequest{}, HandleError("template %q: %v", template.Title, err)
+		}
 		items = append(items, issueops.BatchCreateItem{
 			Issue: &types.Issue{
 				Title:              template.Title,
@@ -407,7 +413,8 @@ func buildMarkdownBatchRequest(templates []*IssueTemplate, in createInput) (issu
 				Priority:     markdownItemPriority(template),
 				IssueType:    template.IssueType,
 				Assignee:     template.Assignee,
-				Labels:       template.Labels,
+				Labels:       labels,
+				Metadata:     metadata,
 				Ephemeral:    ephemeral,
 				NoHistory:    in.noHistory,
 				StorageClass: storageClass,

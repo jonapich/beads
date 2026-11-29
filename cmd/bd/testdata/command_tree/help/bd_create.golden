@@ -10,6 +10,7 @@ Flags:
       --acceptance string         Acceptance criteria
       --allow-empty-description   Allow empty description input from stdin or file
       --append-notes string       Append to existing notes (with newline separator)
+      --approved                  With config approval.required: create the issue already approved (skips the needs-approval stamp); use only when the user asked for this exact issue in their own words. Ignored when approval.required is off
   -a, --assignee string           Assignee
       --body-file string          Read description from file (use - for stdin)
       --context string            Additional context for the issue

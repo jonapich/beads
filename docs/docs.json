@@ -258,6 +258,7 @@
           "workflows/formulas",
           "workflows/gates",
           "workflows/signoff",
+          "workflows/approval",
           "workflows/wisps",
           "workflows/todo"
         ]
@@ -342,6 +343,7 @@
               "cli-reference/index",
               "cli-reference/admin",
               "cli-reference/ado",
+              "cli-reference/approval",
               "cli-reference/assign",
               "cli-reference/audit",
               "cli-reference/backup",

@@ -373,6 +373,7 @@ type contextBundle struct {
 	Labels         []string            `json:"labels,omitempty"`
 	Signoff        string              `json:"signoff,omitempty"`
 	SignoffSummary string              `json:"signoff_summary,omitempty"`
+	Approval       string              `json:"approval,omitempty"`
 	Parent         *contextParent      `json:"parent,omitempty"`
 	Description    string              `json:"description,omitempty"`
 	Design         string              `json:"design,omitempty"`
@@ -426,6 +427,7 @@ func buildContextBundle(ctx context.Context, rd issueops.Reader, d *types.IssueD
 	}
 	b.Stage, b.StageChangedAt = issueStage(is.Metadata)
 	b.Signoff = signoffState(is.Metadata)
+	b.Approval = approvalState(is.Metadata)
 	if is.Status == types.StatusClosed {
 		if c, body := latestSignoffSummary(d.Comments); c != nil {
 			b.SignoffSummary = renderSignoffSummary(body)
@@ -682,6 +684,9 @@ func renderContextText(b *contextBundle) string {
 			return
 		}
 		fmt.Fprintf(&sb, "\n## %s\n%s\n", title, strings.TrimRight(body, "\n"))
+	}
+	if b.Approval != "" {
+		fmt.Fprintf(&sb, "\n## approval: %s\n", b.Approval)
 	}
 	if b.Signoff != "" || b.SignoffSummary != "" {
 		state := b.Signoff

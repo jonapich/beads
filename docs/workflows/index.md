@@ -36,6 +36,8 @@ The three phases, in the chemistry metaphor the CLI uses:
   run/PR, cross-rig bead) that park a step until the world catches up.
 - [Sign-off](/workflows/signoff) — agents summarize the calls they made when
   closing a bead; you approve or dispute each one afterwards.
+- [Approval](/workflows/approval) — new beads start pending until you approve
+  them; agents can't claim them and `bd ready` skips them.
 - [Wisps](/workflows/wisps) — ephemeral molecules for transient operational
   work that shouldn't clutter history.
 - [TODO Command](/workflows/todo) — `bd todo`, the lightweight interface for

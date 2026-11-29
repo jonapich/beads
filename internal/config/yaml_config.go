@@ -130,6 +130,8 @@ var YamlOnlyKeys = map[string]bool{
 	// Issue types and labels whose close requires a sign-off summary.
 	"signoff.types":  true,
 	"signoff.labels": true,
+	// Whether new beads start pending the user's approval (bool, per project).
+	"approval.required": true,
 
 	// Backup settings (must be in yaml so GetValueSource can detect overrides)
 	"backup.enabled":            true,

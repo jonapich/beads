@@ -1,0 +1,98 @@
+---
+title: Approval
+description: Require your approval before agents start work on a new bead, with a per-project toggle and one review command.
+---
+
+Agents file beads faster than you can read them, and an agent that picks up a
+bead you never asked for spends work on your behalf. **Approval** is a
+per-project gate: with it on, every new bead starts pending, no agent can
+claim it, and `bd ready` never lists it until you approve it.
+
+<Note>
+Approval is in this fork's default branch, not in an upstream release. See
+[Fork Status](/reference/fork-status).
+</Note>
+
+## Turn it on
+
+```bash
+bd config set approval.required true
+```
+
+The key is per project (it writes `.beads/config.yaml`). With it on, `bd create`
+(including `--file`) and `bd q` stamp every new bead: it gets the
+`needs-approval` label and the metadata `approval=pending`, `approval_at` and
+`approval_by`. Children of an approved epic start pending too.
+
+These are not stamped:
+
+- beads that carry an `awaiting_user.labels` label (by default `needs-decision`
+  and `needs-design`): they already wait for you
+- wisps and infrastructure types (the ones `bd ready` skips, plus
+  `types.infra`)
+- beads made by `bd import`, `bd create --graph`, or as the follow-up of
+  `bd signoff --dispute`
+
+A bead you want approved from the start takes `--approved`. Agents should pass
+it only when you asked for that exact bead in your own words:
+
+```bash
+bd create "Fix the login redirect" --approved
+bd q "Fix the login redirect" --approved
+```
+
+`--approved` records `approval=approved` and `approval_note="approved at
+create"` and adds no label. It is ignored while the toggle is off.
+
+## Review
+
+```bash
+bd list --approval pending                 # what waits for you
+bd approval bd-a1b2                        # one bead's state
+bd approval bd-a1b2 bd-c3d4 --approve --note "go ahead"
+bd approval bd-e5f6 --reject --note "not now"
+bd approval bd-0a0a --request              # mark an open bead pending
+```
+
+`--approve`, `--reject` and `--request` take one or more ids and process them
+in order. One failing id does not stop the rest, and the exit code is non-zero
+if any failed. With `--json` they print one object per id:
+`{"issue_id", "approval", "note", "error"}`. Pass one action per call.
+
+`--reject` closes the bead with the reason `Rejected: <note>`, or
+`Rejected by the user` without a note, and records `approval=rejected`. It does
+not ask for a sign-off summary, whatever `signoff.types` says. Reopening a
+rejected bead is the undo; it keeps `approval=rejected` (and `bd show` keeps
+printing the `APPROVAL:` line), so follow it with
+`bd approval <id> --approve` to make it ready to work, or `--request` to put it
+back to pending. `--request` is also for beads that predate the toggle: it
+marks an open bead pending.
+
+`bd show` prints an `APPROVAL:` line for a pending or rejected bead, and
+`bd show --context` carries the state. `bd prime` tells the next session how
+many beads wait for approval, and, with the toggle on, that new beads start
+pending.
+
+## What the gate does
+
+The `needs-approval` label is the gate, not the toggle:
+
+- `bd ready` and `bd ready --claim` never return a bead that carries it, even
+  after you turn the toggle off. Beads already pending stay pending until you
+  approve them.
+- `bd update <id> --claim` refuses such a bead and writes nothing. Other
+  edits go through.
+
+The gate lives in the `bd` command line. It does not stop an agent that talks
+to `bd serve` directly.
+
+## Where the state lives
+
+| Metadata key | Value |
+|---|---|
+| `approval` | `pending`, `approved` or `rejected` |
+| `approval_at`, `approval_by` | when and by whom the state was last set |
+| `approval_note` | the approval note, or the rejection reason |
+
+The `needs-approval` label is added while a bead is pending and removed when it
+is decided, so label-based views see the same set.

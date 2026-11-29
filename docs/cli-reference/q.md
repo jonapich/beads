@@ -23,6 +23,7 @@ bd q [title] [flags]
 **Flags:**
 
 ```
+      --approved          With config approval.required: create the issue already approved (skips the needs-approval stamp); use only when the user asked for this exact issue in their own words. Ignored when approval.required is off
   -l, --labels strings    Labels
       --parent string     Parent issue ID for hierarchical child (e.g., 'bd-a3f8e9')
   -p, --priority string   Priority (0-4 or P0-P4) (default "2")

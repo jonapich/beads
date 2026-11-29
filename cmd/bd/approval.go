@@ -1,0 +1,588 @@
+package main
+
+// approval.go: a per-project approval gate on new beads.
+//
+// With config approval.required set, every new bead starts pending the user's
+// approval: an agent must not start work the user never asked for. The user
+// reviews the pending beads and approves or rejects them.
+//
+//	bd approval <id>                      show the state
+//	bd approval <id>... --approve [--note "..."]
+//	bd approval <id>... --reject [--note "reason"]   close it as rejected
+//	bd approval <id>... --request         mark an open bead pending
+//	bd create ... --approved              create already approved (see below)
+//	bd list --approval pending
+//
+// State lives in metadata (approval, approval_at, approval_by, approval_note),
+// and the needs-approval label tracks "pending" so label views see it too.
+// There is no new status and no auto-created gate. The label is the gate:
+// bd ready and bd update --claim refuse a bead that carries it, whether or not
+// the toggle is still on, so turning the toggle off leaves the beads already
+// pending pending until someone approves them.
+//
+// Which creates are stamped: every create made through bd create (single,
+// --file), bd create's proxied twin and bd q, except the exempt ones
+// (approvalExemptOnCreate). bd import, bd create --graph and the follow-up
+// bd signoff --dispute opens go through other doors and are never stamped.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+	"github.com/steveyegge/beads/internal/beads"
+	"github.com/steveyegge/beads/internal/config"
+	"github.com/steveyegge/beads/internal/remedy"
+	"github.com/steveyegge/beads/internal/storage/sqlbuild"
+	"github.com/steveyegge/beads/internal/storage/uow"
+	"github.com/steveyegge/beads/internal/types"
+	"github.com/steveyegge/beads/internal/ui"
+	"github.com/steveyegge/beads/issueops"
+)
+
+const (
+	metaApproval     = "approval"
+	metaApprovalAt   = "approval_at"
+	metaApprovalBy   = "approval_by"
+	metaApprovalNote = "approval_note"
+
+	approvalPending  = "pending"
+	approvalApproved = "approved"
+	approvalRejected = "rejected"
+
+	labelNeedsApproval = "needs-approval"
+
+	cfgApprovalRequired = "approval.required"
+
+	// approvalAtCreateNote is the note a bead created with --approved carries.
+	approvalAtCreateNote = "approved at create"
+)
+
+var approvalStates = []string{approvalPending, approvalApproved, approvalRejected}
+
+// approvalState returns the bead's approval state ("" when none).
+func approvalState(meta json.RawMessage) string {
+	if v, ok := metadataMap(meta)[metaApproval]; ok {
+		return metadataString(v)
+	}
+	return ""
+}
+
+// approvalNote returns the bead's approval note ("" when none).
+func approvalNote(meta json.RawMessage) string {
+	if v, ok := metadataMap(meta)[metaApprovalNote]; ok {
+		return metadataString(v)
+	}
+	return ""
+}
+
+// approvalPatch builds the metadata and label edit for a state change.
+func approvalPatch(state, note string, now time.Time) issueops.IssuePatch {
+	patch := issueops.IssuePatch{}
+	patch.Metadata.Set = map[string]json.RawMessage{
+		metaApproval:   storageString(state),
+		metaApprovalAt: storageString(now.UTC().Format(time.RFC3339)),
+		metaApprovalBy: storageString(currentActor()),
+	}
+	if note != "" {
+		patch.Metadata.Set[metaApprovalNote] = storageString(note)
+	} else {
+		patch.Metadata.Unset = append(patch.Metadata.Unset, metaApprovalNote)
+	}
+	if state == approvalPending {
+		patch.Labels.Add = []string{labelNeedsApproval}
+	} else {
+		patch.Labels.Remove = []string{labelNeedsApproval}
+	}
+	return patch
+}
+
+// ---------------------------------------------------------------------------
+// Stamping at create
+
+// approvalRequired reports whether config approval.required is on.
+func approvalRequired() bool {
+	return config.GetBool(cfgApprovalRequired)
+}
+
+// approvalExemptOnCreate reports whether a new bead with these labels, type and
+// plane is exempt from the gate: parked for a human already (an awaiting_user
+// label), a wisp, or an infrastructure type (what bd ready skips too, plus the
+// configured types.infra).
+func approvalExemptOnCreate(labels []string, issueType types.IssueType, ephemeral bool) bool {
+	if ephemeral {
+		return true
+	}
+	var extra []types.IssueType
+	for _, name := range config.GetInfraTypesFromYAML() {
+		extra = append(extra, types.IssueType(name))
+	}
+	if slices.Contains(sqlbuild.ReadyWorkExcludeTypes(extra), issueType.Normalize()) {
+		return true
+	}
+	awaiting := configList(cfgAwaitingUserLabels, defaultAwaitingUserLabels)
+	for _, l := range labels {
+		if containsString(awaiting, l) {
+			return true
+		}
+	}
+	return false
+}
+
+// approvalRequiredOnCreate is the stamping predicate: the toggle is on and the
+// new bead is not exempt. There is no parent-approved shortcut: a child of an
+// approved epic starts pending too.
+func approvalRequiredOnCreate(labels []string, issueType types.IssueType, ephemeral bool) bool {
+	return approvalRequired() && !approvalExemptOnCreate(labels, issueType, ephemeral)
+}
+
+// mergeMetadataKeys sets keys on a metadata JSON object (nil or empty reads as
+// {}), overriding what was there.
+func mergeMetadataKeys(base json.RawMessage, set map[string]json.RawMessage) (json.RawMessage, error) {
+	m := map[string]json.RawMessage{}
+	if trimmed := strings.TrimSpace(string(base)); trimmed != "" {
+		if err := json.Unmarshal([]byte(trimmed), &m); err != nil {
+			return nil, fmt.Errorf("metadata must be a JSON object: %w", err)
+		}
+		if m == nil {
+			m = map[string]json.RawMessage{}
+		}
+	}
+	for k, v := range set {
+		m[k] = v
+	}
+	return json.Marshal(m)
+}
+
+// stampApprovalOnCreate applies the gate to one new bead's labels and metadata.
+// Toggle off: nothing changes (--approved is ignored). Toggle on and the bead
+// not exempt: it starts pending (the label and approval=pending), or, with
+// approved, records approval=approved and carries no label. Exempt beads are
+// left alone either way.
+func stampApprovalOnCreate(labels []string, metadata json.RawMessage, issueType types.IssueType, ephemeral, approved bool) ([]string, json.RawMessage, error) {
+	if !approvalRequiredOnCreate(labels, issueType, ephemeral) {
+		return labels, metadata, nil
+	}
+	now := storageString(time.Now().UTC().Format(time.RFC3339))
+	by := storageString(currentActor())
+	set := map[string]json.RawMessage{metaApprovalAt: now, metaApprovalBy: by}
+	if approved {
+		set[metaApproval] = storageString(approvalApproved)
+		set[metaApprovalNote] = storageString(approvalAtCreateNote)
+	} else {
+		set[metaApproval] = storageString(approvalPending)
+		if !containsString(labels, labelNeedsApproval) {
+			labels = append(append([]string(nil), labels...), labelNeedsApproval)
+		}
+	}
+	merged, err := mergeMetadataKeys(metadata, set)
+	if err != nil {
+		return nil, nil, err
+	}
+	return labels, merged, nil
+}
+
+// ---------------------------------------------------------------------------
+// Claim gate
+
+// approvalClaimRefusal is the refusal for a bd update --claim on a bead
+// carrying the needs-approval label, nil for any other bead. Only the claim is
+// gated; other edits are allowed.
+func approvalClaimRefusal(id string, labels []string) error {
+	if !containsString(labels, labelNeedsApproval) {
+		return nil
+	}
+	idArg, idNote := remedy.CommandArg(runtime.GOOS, id, "<issue-id>")
+	return fmt.Errorf("%s awaits the user's approval (bd approval %s --approve); it can't be claimed yet%s", id, idArg, idNote)
+}
+
+// ---------------------------------------------------------------------------
+// Display
+
+// formatApprovalBlock renders the APPROVAL line bd show prints near the top of
+// a pending or rejected bead. Empty for any other state.
+func formatApprovalBlock(issue *types.Issue) string {
+	switch state := approvalState(issue.Metadata); state {
+	case approvalPending:
+		return fmt.Sprintf("\n%s %s\n", ui.RenderBold("APPROVAL:"), state)
+	case approvalRejected:
+		if note := approvalNote(issue.Metadata); note != "" {
+			return fmt.Sprintf("\n%s %s (%s)\n", ui.RenderBold("APPROVAL:"), state, note)
+		}
+		return fmt.Sprintf("\n%s %s\n", ui.RenderBold("APPROVAL:"), state)
+	}
+	return ""
+}
+
+// primeIssueReader is the read role prime counts through. bd prime is in
+// noDbCommands, so on a proxied-server workspace the root pre-run has opened no
+// provider: like prime's memory read, it opens one scoped to this read, and
+// release closes it. The direct route opens the store lazily.
+func primeIssueReader(ctx context.Context) (issueops.Reader, func(), error) {
+	noop := func() {}
+	if !usesProxiedServer() {
+		if store == nil {
+			if err := ensureStoreActiveForPrime(ctx); err != nil || store == nil {
+				return nil, noop, fmt.Errorf("no store for prime: %v", err)
+			}
+		}
+		rd, err := openIssueReader()
+		return rd, noop, err
+	}
+	if uowProvider != nil {
+		rd, err := proxiedIssueReader()
+		return rd, noop, err
+	}
+	beadsDir := beads.FindBeadsDir()
+	if beadsDir == "" {
+		return nil, noop, ErrNoBeadsDatabase
+	}
+	p, err := primeProxiedProviderOpen(ctx, beadsDir)
+	if err != nil {
+		return nil, noop, err
+	}
+	src, ok := p.(uow.IssueReaderSource)
+	if !ok {
+		_ = p.Close(ctx)
+		return nil, noop, fmt.Errorf("proxied-server provider %T does not offer the issue-query surface", p)
+	}
+	rd, err := src.IssueReader()
+	if err != nil {
+		_ = p.Close(ctx)
+		return nil, noop, err
+	}
+	return rd, func() { _ = p.Close(ctx) }, nil
+}
+
+// primePendingApprovalCount counts the open beads awaiting approval for bd
+// prime, best effort: any failure to reach the store reads as zero, so prime
+// never fails or stalls a session start over it.
+func primePendingApprovalCount() int {
+	ctx := context.Background()
+	if timeout := primeStoreTimeout(); timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	rd, release, err := primeIssueReader(ctx)
+	if err != nil {
+		return 0
+	}
+	defer release()
+	limit := 0
+	page, err := rd.List(ctx, issueops.ListRequest{
+		Status:         strings.Join([]string{string(types.StatusOpen), string(types.StatusInProgress), string(types.StatusBlocked), string(types.StatusDeferred)}, ","),
+		MetadataFields: map[string]string{metaApproval: approvalPending},
+		Limit:          &limit,
+		SkipCounts:     true,
+	})
+	if err != nil {
+		return 0
+	}
+	return len(page.Items)
+}
+
+// ---------------------------------------------------------------------------
+// State changes
+
+func applyApprovalState(ctx context.Context, id, state, note string) error {
+	lifecycle, err := openIssueLifecycle()
+	if err != nil {
+		return err
+	}
+	opsCtx, err := issueOpsContext(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = lifecycle.Update(opsCtx, issueops.UpdateRequest{
+		Actor:   currentActor(),
+		IssueID: id,
+		Patch:   approvalPatch(state, note, time.Now()),
+	})
+	if err != nil {
+		return err
+	}
+	commandDidWrite.Store(true)
+	return nil
+}
+
+// rejectionReason is the close reason a rejection records.
+func rejectionReason(note string) string {
+	if note == "" {
+		return "Rejected by the user"
+	}
+	return "Rejected: " + note
+}
+
+// closeAsRejected closes the bead through the lifecycle role. It never goes
+// through bd close, so a close that sign-off config would gate is not asked for
+// a summary. A rejection is the user's own call, so it is forced past the
+// close policy (open blockers, open children) and says so on stderr.
+func closeAsRejected(ctx context.Context, id, note string) error {
+	lifecycle, err := openIssueLifecycle()
+	if err != nil {
+		return err
+	}
+	opsCtx, err := issueOpsContext(ctx)
+	if err != nil {
+		return err
+	}
+	result, err := lifecycle.Close(opsCtx, issueops.CloseRequest{
+		Actor:   currentActor(),
+		IssueID: id,
+		Reason:  rejectionReason(note),
+		Force:   true,
+	})
+	if err != nil {
+		return err
+	}
+	commandDidWrite.Store(true)
+	if result.OpenChildren > 0 && !isQuiet() {
+		fmt.Fprintf(os.Stderr, "%s %s closed with %d open child issue(s) still active\n", ui.RenderWarn("!"), id, result.OpenChildren)
+	}
+	return nil
+}
+
+// approvalResult is one id's outcome of an --approve, --reject or --request.
+type approvalResult struct {
+	IssueID  string `json:"issue_id"`
+	Approval string `json:"approval,omitempty"`
+	Note     string `json:"note,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+// approvalAct applies one action to one id.
+func approvalAct(ctx context.Context, raw, action, note string) approvalResult {
+	res := approvalResult{IssueID: raw}
+	fail := func(format string, a ...any) approvalResult {
+		res.Error = fmt.Sprintf(format, a...)
+		return res
+	}
+	id, err := resolveLabelTarget(ctx, raw)
+	if err != nil {
+		return fail("%v", err)
+	}
+	res.IssueID = id
+	rd, err := openIssueReader()
+	if err != nil {
+		return fail("%v", err)
+	}
+	d, err := rd.Get(ctx, issueops.GetRequest{ID: id, BriefDeps: true})
+	if err != nil {
+		return fail("%v", err)
+	}
+	SetLastTouchedID(id)
+	switch action {
+	case "approve":
+		if err := applyApprovalState(ctx, id, approvalApproved, note); err != nil {
+			return fail("%v", err)
+		}
+		res.Approval, res.Note = approvalApproved, note
+	case "reject":
+		if d.Status == types.StatusClosed {
+			return fail("%s is already closed; there is nothing to reject", id)
+		}
+		if err := closeAsRejected(ctx, id, note); err != nil {
+			return fail("closing: %v", err)
+		}
+		if err := applyApprovalState(ctx, id, approvalRejected, note); err != nil {
+			return fail("closed, but recording the rejection failed: %v", err)
+		}
+		res.Approval, res.Note = approvalRejected, note
+	case "request":
+		if d.Status == types.StatusClosed {
+			return fail("%s is closed; --request applies to open beads (reopen it first)", id)
+		}
+		if err := applyApprovalState(ctx, id, approvalPending, ""); err != nil {
+			return fail("%v", err)
+		}
+		res.Approval = approvalPending
+	}
+	return res
+}
+
+// reportApprovalResults prints one outcome per id: a JSON array under --json,
+// else one line each (errors to stderr). It returns the exit error when any id
+// failed.
+func reportApprovalResults(results []approvalResult) error {
+	failed := 0
+	for _, r := range results {
+		if r.Error != "" {
+			failed++
+		}
+	}
+	if jsonOutput {
+		if err := outputJSON(results); err != nil {
+			return err
+		}
+	} else {
+		for _, r := range results {
+			switch {
+			case r.Error != "":
+				fmt.Fprintf(os.Stderr, "Error: approval: %s: %s\n", r.IssueID, r.Error)
+			case r.Approval == approvalApproved:
+				fmt.Printf("%s Approved %s\n", ui.RenderPass("✓"), r.IssueID)
+			case r.Approval == approvalRejected:
+				fmt.Printf("%s Rejected %s\n", ui.RenderPass("✓"), r.IssueID)
+			default:
+				fmt.Printf("%s %s awaits approval\n", ui.RenderPass("✓"), r.IssueID)
+			}
+		}
+	}
+	if failed > 0 {
+		return &exitError{Code: 1}
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// bd approval
+
+type approvalView struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Status   string `json:"status"`
+	Approval string `json:"approval,omitempty"`
+	At       string `json:"approval_at,omitempty"`
+	By       string `json:"approval_by,omitempty"`
+	Note     string `json:"approval_note,omitempty"`
+}
+
+func showApproval(d *types.IssueDetails) error {
+	m := metadataMap(d.Metadata)
+	get := func(k string) string {
+		if v, ok := m[k]; ok {
+			return metadataString(v)
+		}
+		return ""
+	}
+	v := approvalView{
+		ID: d.ID, Title: d.Title, Status: string(d.Status),
+		Approval: get(metaApproval), At: get(metaApprovalAt), By: get(metaApprovalBy), Note: get(metaApprovalNote),
+	}
+	if jsonOutput {
+		return outputJSON(v)
+	}
+	state := v.Approval
+	if state == "" {
+		state = "none"
+	}
+	fmt.Printf("%s %s [%s] approval: %s", d.ID, d.Title, d.Status, state)
+	if v.At != "" {
+		fmt.Printf(" (%s by %s)", v.At, v.By)
+	}
+	fmt.Println()
+	if v.Note != "" {
+		fmt.Printf("note: %s\n", v.Note)
+	}
+	return nil
+}
+
+var approvalCmd = &cobra.Command{
+	Use:     "approval <id>... [--approve | --reject | --request]",
+	GroupID: "issues",
+	Short:   "Review, approve or reject beads awaiting the user's approval",
+	Long: `Review, approve or reject beads awaiting the user's approval.
+
+With config approval.required set (bd config set approval.required true), every
+new bead starts pending approval: it carries the needs-approval label, and bd
+ready and bd update --claim skip it until it is approved. Beads parked for a
+human already (an awaiting_user.labels label), wisps and infrastructure types
+are exempt. With no flag, approval prints one bead's state.
+
+  --approve           approve it; --note "..." records why
+  --reject            close it as rejected; --note "..." is the reason
+  --request           mark an open bead pending (one that predates the toggle)
+
+--approve, --reject and --request take one or more ids and process them in
+order; one failing id does not stop the rest, and the exit code is non-zero if
+any failed. With --json they print one object per id. Reopening a rejected bead
+is the undo; it keeps approval=rejected, so follow it with --approve (ready to
+work) or --request (back to pending).
+
+State lives in metadata (approval, approval_at, approval_by, approval_note); the
+needs-approval label marks the pending ones. The toggle only decides what new
+beads start as: turning it off leaves the beads already pending pending.
+
+bd create --approved (and bd q --approved) creates an already-approved bead.
+Use it only when the user asked for that exact bead in their own words.
+
+Examples:
+  bd list --approval pending
+  bd approval bd-123
+  bd approval bd-123 bd-124 --approve
+  bd approval bd-125 --reject --note "not now"`,
+	Args:          cobra.MinimumNArgs(1),
+	SilenceUsage:  true,
+	SilenceErrors: true,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		approve, _ := cmd.Flags().GetBool("approve")
+		reject, _ := cmd.Flags().GetBool("reject")
+		request, _ := cmd.Flags().GetBool("request")
+		note, _ := cmd.Flags().GetString("note")
+		note = strings.TrimSpace(note)
+		actions := 0
+		for _, b := range []bool{approve, reject, request} {
+			if b {
+				actions++
+			}
+		}
+		if actions > 1 {
+			return HandleErrorRespectJSON("pass only one of --approve, --reject, --request")
+		}
+		if request && note != "" {
+			return HandleErrorRespectJSON("--note applies to --approve and --reject")
+		}
+		if actions == 0 && note != "" {
+			return HandleErrorRespectJSON("--note needs --approve or --reject")
+		}
+		ctx := rootCtx
+		if actions == 0 {
+			if len(args) != 1 {
+				return HandleErrorRespectJSON("approval shows one bead at a time; pass --approve, --reject or --request to act on several")
+			}
+			id, err := resolveLabelTarget(ctx, args[0])
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			rd, err := openIssueReader()
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			d, err := rd.Get(ctx, issueops.GetRequest{ID: id, BriefDeps: true})
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			SetLastTouchedID(id)
+			return showApproval(d)
+		}
+		CheckReadonly("approval")
+		action := "approve"
+		switch {
+		case reject:
+			action = "reject"
+		case request:
+			action = "request"
+		}
+		results := make([]approvalResult, 0, len(args))
+		for _, raw := range args {
+			results = append(results, approvalAct(ctx, raw, action, note))
+		}
+		return reportApprovalResults(results)
+	},
+}
+
+func init() {
+	approvalCmd.Flags().Bool("approve", false, "Approve the bead(s)")
+	approvalCmd.Flags().Bool("reject", false, "Close the bead(s) as rejected (the reason is --note)")
+	approvalCmd.Flags().Bool("request", false, "Mark open bead(s) as awaiting approval")
+	approvalCmd.Flags().String("note", "", "With --approve: a note recorded as approval_note. With --reject: the reason")
+	approvalCmd.ValidArgsFunction = issueIDCompletion
+	rootCmd.AddCommand(approvalCmd)
+}

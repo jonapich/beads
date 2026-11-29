@@ -1085,6 +1085,12 @@ bd update <id> --claim  # Claim it
 ` + completingWorkflow + `
 `
 	_, _ = fmt.Fprint(w, context)
+	if approvalRequired() {
+		_, _ = fmt.Fprint(w, "\nNew beads start pending approval (needs-approval). Pass `--approved` to bd create only when the user asked for that exact bead in their own words.\n")
+	}
+	if n := primePendingApprovalCount(); n > 0 {
+		_, _ = fmt.Fprintf(w, "\n**Approval:** %d bead(s) await the user's approval. Don't start them; the user approves with `bd approval <id> --approve` or in bv's agent desk.\n", n)
+	}
 	if n := primePendingSignoffCount(); n > 0 {
 		_, _ = fmt.Fprintf(w, "\n**Sign-off:** %d closed issue(s) await the user's sign-off. Remind the user; they review with `bd list --signoff pending` and `bd signoff <id>`.\n", n)
 	}

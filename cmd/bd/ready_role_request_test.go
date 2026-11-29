@@ -117,7 +117,10 @@ func TestReadyBlockedRequestIsTheListingScopeWithoutAPage(t *testing.T) {
 	}
 
 	req := readyBlockedRequest(got.in)
-	want := issueops.BlockedRequest{ParentID: "bd-p", Labels: []string{"api"}, LabelsAny: []string{"x"}, ExcludeLabels: []string{"y"}}
+	// needs-approval rides on every ready listing (gatherReadyInput), so the
+	// blocked probe's scope carries it too: a bead hidden by the approval gate
+	// must not make an empty listing read "blocked by dependencies".
+	want := issueops.BlockedRequest{ParentID: "bd-p", Labels: []string{"api"}, LabelsAny: []string{"x"}, ExcludeLabels: []string{"y", labelNeedsApproval}}
 	if !reflect.DeepEqual(req, want) {
 		t.Errorf("readyBlockedRequest = %+v, want the listing's scope %+v", req, want)
 	}

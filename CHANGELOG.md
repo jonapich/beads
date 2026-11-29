@@ -149,6 +149,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `bd show` / `bd show --context` print the summary near the top of a
     closed bead.
 
+- **Approval gate on new beads.** With `bd config set approval.required true`,
+  every new bead starts pending the user's approval, so an agent never starts
+  work nobody asked for.
+  - `bd create` (single issue and `--file`) and `bd q` give a non-exempt bead
+    the `needs-approval` label and the metadata `approval=pending`,
+    `approval_at`, `approval_by`. Beads with an `awaiting_user.labels` label,
+    wisps, infrastructure types, `bd import`, `bd create --graph` and
+    sign-off dispute follow-ups are not stamped. `--approved` on `bd create`
+    and `bd q` records `approval=approved` instead.
+  - `bd ready` (and `bd ready --claim`) never returns a bead that carries
+    `needs-approval`, whether or not the toggle is still on, and
+    `bd update --claim` refuses it.
+  - `bd approval <id>` shows the state; `--approve [--note]`, `--reject
+    [--note]` (closes the bead as rejected, with no sign-off summary asked
+    for) and `--request` take one or more ids and print one JSON object per
+    id under `--json`.
+  - `bd list --approval pending|approved|rejected` filters on it, `bd show`
+    prints an `APPROVAL:` line for pending and rejected beads, and `bd prime`
+    counts the pending ones.
+
 - **`arrival_seq`, a commit-ordered create sequence on wisp-plane rows.**
   While a workspace journals, every `ephemeral` or `no_history` bead it creates
   is stamped with the `seq` of its own `create` journal record, in the same

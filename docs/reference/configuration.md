@@ -135,6 +135,7 @@ Any key whose name contains `api_key`, `api-key`, `secret`, `token`, or `passwor
 | `ready.exclude_labels` | — | — | (none) | Labels `bd ready` always excludes, on top of `--exclude-label` |
 | `signoff.types` | — | — | (none) | Issue types whose `bd close` requires a sign-off summary (see [Sign-off](/workflows/signoff)) |
 | `signoff.labels` | — | — | (none) | Labels whose `bd close` requires a sign-off summary |
+| `approval.required` | — | — | `false` | New beads start pending the user's approval: `bd create` and `bd q` add the `needs-approval` label, and `bd ready` and `bd update --claim` skip it until `bd approval --approve` (see [Approval](/workflows/approval)) |
 | `backup.enabled` | — | `BD_BACKUP_ENABLED` | `false` | Enable periodic Dolt-native backup to `.beads/backup/` (see [below](#auto-backup)) |
 | `backup.interval` | — | `BD_BACKUP_INTERVAL` | `15m` | Minimum time between auto-backups |
 | `backup.git-push` | — | — | `false` | Auto-push backup repo |

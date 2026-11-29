@@ -274,6 +274,15 @@ var createCmd = &cobra.Command{
 			metadata = parsed
 		}
 
+		// approval.required: a non-exempt bead starts pending the user's approval
+		// (or already approved, with --approved). Stamped before the dry-run
+		// preview so the preview shows what would land.
+		approvedFlag, _ := cmd.Flags().GetBool("approved")
+		labels, metadata, err = stampApprovalOnCreate(labels, metadata, types.IssueType(issueType), wisp, approvedFlag)
+		if err != nil {
+			return HandleError("%v", err)
+		}
+
 		validateTemplate, _ := cmd.Flags().GetBool("validate")
 		validationMode := config.GetString("validation.on-create")
 		if validateTemplate || validationMode == "error" || validationMode == "warn" {
@@ -985,6 +994,7 @@ func init() {
 	createCmd.Flags().String("due", "", "Due date/time. Formats: +6h, +1d, +2w, tomorrow, next monday, 2025-01-15")
 	createCmd.Flags().String("defer", "", "Defer until date (issue hidden from bd ready until then). Same formats as --due")
 	createCmd.Flags().String("metadata", "", "Set custom metadata (JSON object, or @file.json to read from file)")
+	createCmd.Flags().Bool("approved", false, "With config approval.required: create the issue already approved (skips the needs-approval stamp); use only when the user asked for this exact issue in their own words. Ignored when approval.required is off")
 	// Note: --json flag is defined as a persistent flag in main.go, not here
 	rootCmd.AddCommand(createCmd)
 }

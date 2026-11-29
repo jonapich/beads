@@ -563,6 +563,7 @@ func proxiedRenderIssue(ctx context.Context, uw uow.UnitOfWork, issue *types.Iss
 		cs, _ := proxiedGetComments(ctx, uw, issue.ID, isWisp) // Best effort, like the comments section
 		fmt.Print(formatSignoffBlock(issue, cs))
 	}
+	fmt.Print(formatApprovalBlock(issue))
 
 	if issue.Description != "" {
 		fmt.Printf("\n%s\n%s\n", ui.RenderBold("DESCRIPTION"), uimd.RenderMarkdown(issue.Description))

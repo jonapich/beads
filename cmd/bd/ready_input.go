@@ -86,6 +86,11 @@ func gatherReadyInput(cmd *cobra.Command, resolveCap func(*cobra.Command) (int, 
 	// Labels config ready.exclude_labels names are always excluded, so work
 	// parked for a human (needs-decision, ...) never reaches an agent's queue.
 	in.ExcludeLabels = append(in.ExcludeLabels, configList(cfgReadyExcludeLabels, nil)...)
+	// A bead awaiting the user's approval is never ready, whether or not
+	// approval.required is still on: the label is the gate, so turning the
+	// toggle off leaves the beads already pending pending. This covers
+	// bd ready --claim too.
+	in.ExcludeLabels = append(in.ExcludeLabels, labelNeedsApproval)
 	in.LabelPattern, _ = cmd.Flags().GetString("label-pattern")
 	in.LabelRegex, _ = cmd.Flags().GetString("label-regex")
 	in.IssueType, _ = cmd.Flags().GetString("type")

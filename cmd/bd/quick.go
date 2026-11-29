@@ -61,6 +61,14 @@ Example:
 			return HandleError("%v", err)
 		}
 
+		// approval.required: a non-exempt bead starts pending the user's approval
+		// (or already approved, with --approved).
+		approved, _ := cmd.Flags().GetBool("approved")
+		labels, metadata, err := stampApprovalOnCreate(labels, nil, types.IssueType(issueType), false, approved)
+		if err != nil {
+			return HandleError("%v", err)
+		}
+
 		ctx := rootCtx
 
 		// Mirrors bd create's parent handling: validate the parent exists,
@@ -82,6 +90,7 @@ Example:
 			Priority:  priority,
 			IssueType: types.IssueType(issueType).Normalize(),
 			Labels:    mergeCreateLabels(labels, inheritedLabels),
+			Metadata:  metadata,
 		}
 
 		if parentID != "" {
@@ -112,5 +121,6 @@ func init() {
 	quickCmd.Flags().StringP("type", "t", "task", "Issue type")
 	quickCmd.Flags().StringSliceP("labels", "l", []string{}, "Labels")
 	quickCmd.Flags().String("parent", "", "Parent issue ID for hierarchical child (e.g., 'bd-a3f8e9')")
+	quickCmd.Flags().Bool("approved", false, "With config approval.required: create the issue already approved (skips the needs-approval stamp); use only when the user asked for this exact issue in their own words. Ignored when approval.required is off")
 	rootCmd.AddCommand(quickCmd)
 }

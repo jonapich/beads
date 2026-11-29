@@ -35,6 +35,7 @@ func registerListAgentFlags(cmd *cobra.Command) {
 	cmd.Flags().String("has-link", "", "Filter to issues with at least one typed link of this kind (see bd link add)")
 	cmd.Flags().Bool("awaiting-user", false, "Open issues labelled with any of config awaiting_user.labels (default needs-decision, needs-design); issues with a mock or artifact link sort first")
 	cmd.Flags().String("signoff", "", "Filter closed issues by sign-off state: pending, approved, disputed, waived (see bd signoff)")
+	cmd.Flags().String("approval", "", "Filter by approval state: pending, approved, rejected (see bd approval)")
 	cmd.Flags().String("stale-claims", "", "In-progress issues whose claim looks abandoned: lease expired more than this long ago, or no lease and no heartbeat/update for this long (e.g. 30m, 2h)")
 }
 
@@ -75,6 +76,20 @@ func gatherListAgentFlags(cmd *cobra.Command, in *listInput) error {
 		in.MetadataFields[metaSignoff] = state
 		// Sign-off is a closed-issue state: look there unless told otherwise.
 		if in.Status == "" && !in.AllFlag {
+			in.Status = string(types.StatusClosed)
+		}
+	}
+	if state, _ := cmd.Flags().GetString("approval"); state != "" {
+		state = strings.TrimSpace(state)
+		if !containsString(approvalStates, state) {
+			return HandleErrorRespectJSON("invalid --approval %q: one of %s", state, strings.Join(approvalStates, ", "))
+		}
+		if in.MetadataFields == nil {
+			in.MetadataFields = map[string]string{}
+		}
+		in.MetadataFields[metaApproval] = state
+		// A rejected bead is closed: look there unless told otherwise.
+		if state == approvalRejected && in.Status == "" && !in.AllFlag {
 			in.Status = string(types.StatusClosed)
 		}
 	}

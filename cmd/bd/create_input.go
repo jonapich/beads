@@ -66,6 +66,7 @@ type createInput struct {
 	owner              string
 	jsonOutput         bool
 	validationMode     string
+	approved           bool // --approved: skip the approval.required stamp, record approved
 }
 
 // graphApplyOptions projects the plan-wide CLI flags into the options every
@@ -282,6 +283,18 @@ func gatherCreateInput(cmd *cobra.Command, args []string) (createInput, error) {
 		in.metadataSet = true
 	}
 
+	// approval.required: a non-exempt single issue starts pending the user's
+	// approval (or already approved, with --approved). The --file batch stamps
+	// each template in buildMarkdownBatchRequest, which sees the type and labels
+	// of every one of them.
+	in.approved, _ = cmd.Flags().GetBool("approved")
+	if in.markdownFile == "" && in.graphFile == "" {
+		in.labels, in.metadata, err = stampApprovalOnCreate(in.labels, in.metadata, types.IssueType(in.issueType), in.ephemeral, in.approved)
+		if err != nil {
+			return in, HandleError("%v", err)
+		}
+	}
+
 	if cmd.Flags().Changed("estimate") {
 		est, _ := cmd.Flags().GetInt("estimate")
 		if est < 0 {
@@ -347,6 +360,11 @@ func rejectSingleIssueFlagsForGraph(cmd *cobra.Command) error {
 	// already honors, so the flag is refused rather than accepted and ignored.
 	if cmd.Flags().Changed("storage-class") {
 		return HandleError("--storage-class is not valid with --graph (set storage_class per node in the plan instead)")
+	}
+	// A graph plan is not stamped by approval.required, so there is nothing for
+	// --approved to skip; accepting it silently would say otherwise.
+	if cmd.Flags().Changed("approved") {
+		return HandleError("--approved is not valid with --graph (graph plans are not stamped by approval.required)")
 	}
 	return nil
 }

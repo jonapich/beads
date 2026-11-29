@@ -5,6 +5,7 @@ Usage:
   bd [command]
 
 Working With Issues:
+  approval          Review, approve or reject beads awaiting the user's approval
   assign            Assign an issue to someone
   children          List child beads of a parent
   close             Close one or more issues

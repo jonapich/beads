@@ -254,6 +254,7 @@ var showCmd = &cobra.Command{
 				cs, _ := issueStore.GetIssueComments(ctx, issue.ID) // Best effort, like the comments section
 				fmt.Print(formatSignoffBlock(issue, cs))
 			}
+			fmt.Print(formatApprovalBlock(issue))
 
 			// Content sections — always show DESCRIPTION header so the user
 			// can distinguish "empty" from "hidden" (GH#3336).

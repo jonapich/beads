@@ -519,6 +519,24 @@ pointless).`,
 			issue := result.Issue
 			issueStore := result.Store
 
+			// A bead awaiting the user's approval can't be claimed yet. Only the
+			// claim is gated; other edits go through. Nothing is written.
+			if claimFlag {
+				labels, lerr := issueStore.GetLabels(ctx, result.ResolvedID)
+				if lerr != nil {
+					fmt.Fprintf(os.Stderr, "Error reading labels of %s: %s\n", id, remedy.PrintedMessage(lerr))
+					recordFailure(id, fmt.Sprintf("reading labels: %v", lerr))
+					closeIfUnmutated(result)
+					continue
+				}
+				if refusal := approvalClaimRefusal(id, labels); refusal != nil {
+					fmt.Fprintf(os.Stderr, "Error claiming %s: %s\n", id, remedy.PrintedMessage(refusal))
+					recordFailure(id, refusal.Error())
+					closeIfUnmutated(result)
+					continue
+				}
+			}
+
 			// The template guard is the role's (issueops.Lifecycle.Update),
 			// enforced inside the mutation on every route; its refusal is
 			// printed below as the line this command always printed.

@@ -6,6 +6,7 @@ Reference for bd Latest. Generated from `bd help --all`.
 
 ### Working With Issues:
 
+- [bd approval](#bd-approval) — Review, approve or reject beads awaiting the user's approval
 - [bd assign](#bd-assign) — Assign an issue to someone
 - [bd children](#bd-children) — List child beads of a parent
 - [bd close](#bd-close) — Close one or more issues
@@ -349,6 +350,52 @@ These flags apply to all commands:
 
 ## Working With Issues:
 
+### bd approval
+
+Review, approve or reject beads awaiting the user's approval.
+
+With config approval.required set (bd config set approval.required true), every
+new bead starts pending approval: it carries the needs-approval label, and bd
+ready and bd update --claim skip it until it is approved. Beads parked for a
+human already (an awaiting_user.labels label), wisps and infrastructure types
+are exempt. With no flag, approval prints one bead's state.
+
+  --approve           approve it; --note "..." records why
+  --reject            close it as rejected; --note "..." is the reason
+  --request           mark an open bead pending (one that predates the toggle)
+
+--approve, --reject and --request take one or more ids and process them in
+order; one failing id does not stop the rest, and the exit code is non-zero if
+any failed. With --json they print one object per id. Reopening a rejected bead
+is the undo; it keeps approval=rejected, so follow it with --approve (ready to
+work) or --request (back to pending).
+
+State lives in metadata (approval, approval_at, approval_by, approval_note); the
+needs-approval label marks the pending ones. The toggle only decides what new
+beads start as: turning it off leaves the beads already pending pending.
+
+bd create --approved (and bd q --approved) creates an already-approved bead.
+Use it only when the user asked for that exact bead in their own words.
+
+Examples:
+  bd list --approval pending
+  bd approval bd-123
+  bd approval bd-123 bd-124 --approve
+  bd approval bd-125 --reject --note "not now"
+
+```
+bd approval <id>... [--approve | --reject | --request] [flags]
+```
+
+**Flags:**
+
+```
+      --approve       Approve the bead(s)
+      --note string   With --approve: a note recorded as approval_note. With --reject: the reason
+      --reject        Close the bead(s) as rejected (the reason is --note)
+      --request       Mark open bead(s) as awaiting approval
+```
+
 ### bd assign
 
 Assign an issue to someone.
@@ -568,6 +615,7 @@ bd create [title] [flags]
       --acceptance string         Acceptance criteria
       --allow-empty-description   Allow empty description input from stdin or file
       --append-notes string       Append to existing notes (with newline separator)
+      --approved                  With config approval.required: create the issue already approved (skips the needs-approval stamp); use only when the user asked for this exact issue in their own words. Ignored when approval.required is off
   -a, --assignee string           Assignee
       --body-file string          Read description from file (use - for stdin)
       --context string            Additional context for the issue
@@ -1210,6 +1258,7 @@ bd list [flags]
 
 ```
       --all                          Show all issues including closed (overrides default filter)
+      --approval string              Filter by approval state: pending, approved, rejected (see bd approval)
   -a, --assignee string              Filter by assignee
       --awaiting-user                Open issues labelled with any of config awaiting_user.labels (default needs-decision, needs-design); issues with a mock or artifact link sort first
       --brief                        Omit the free-form text (description, design, acceptance criteria, notes, payload, waiters) from each row. Filters that read those fields, such as --desc-contains, still select on them. An omitted field is indistinguishable from an empty one in --json; fetch a whole issue with bd show.
@@ -1520,6 +1569,7 @@ bd q [title] [flags]
 **Flags:**
 
 ```
+      --approved          With config approval.required: create the issue already approved (skips the needs-approval stamp); use only when the user asked for this exact issue in their own words. Ignored when approval.required is off
   -l, --labels strings    Labels
       --parent string     Parent issue ID for hierarchical child (e.g., 'bd-a3f8e9')
   -p, --priority string   Priority (0-4 or P0-P4) (default "2")

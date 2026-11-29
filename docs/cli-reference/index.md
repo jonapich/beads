@@ -7,7 +7,7 @@ description: Generated reference for every bd command
 
 Generated from `bd help --docs-root`.
 
-This reference covers all 121 live top-level `bd` commands. Regenerate it with:
+This reference covers all 122 live top-level `bd` commands. Regenerate it with:
 
 ```bash
 ./scripts/generate-cli-docs.sh
@@ -39,6 +39,7 @@ These flags apply to all commands:
 
 - [`bd admin`](/cli-reference/admin)
 - [`bd ado`](/cli-reference/ado)
+- [`bd approval`](/cli-reference/approval)
 - [`bd assign`](/cli-reference/assign)
 - [`bd audit`](/cli-reference/audit)
 - [`bd backup`](/cli-reference/backup)
