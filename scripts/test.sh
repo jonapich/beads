@@ -43,8 +43,73 @@ build_skip_pattern() {
 # acceptance run clocked cmd/bd at 870s under -p 4 package concurrency).
 # Raise via TEST_TIMEOUT; don't lower it below cmd/bd's measured runtime.
 TIMEOUT="${TEST_TIMEOUT:-25m}"
-GO_TEST_PKG_PARALLEL="${GO_TEST_PKG_PARALLEL:-4}"
-GO_TEST_PARALLEL="${GO_TEST_PARALLEL:-4}"
+
+# Parallelism. `go test -p` (packages run at once) and `-parallel` (t.Parallel
+# tests per package) both default to min(CPUs, available memory / per-slot
+# memory), at least 1. Override both with BD_TEST_PARALLEL, or each separately
+# with GO_TEST_PKG_PARALLEL / GO_TEST_PARALLEL.
+#
+# Memory is the real limit: every concurrent package or subprocess test can hold
+# its own embedded Dolt, and a 4-way run reached ~14 GiB (~3.5 GiB per slot), so
+# one slot is budgeted at BD_TEST_MB_PER_SLOT (default 3584 MiB). Available
+# memory is the smaller of MemAvailable in /proc/meminfo and the cgroup memory
+# limit (when set); hosts without /proc/meminfo (macOS) are capped by CPUs only.
+BD_TEST_MB_PER_SLOT="${BD_TEST_MB_PER_SLOT:-3584}"
+
+# Prints available memory in MiB, or nothing when it cannot be determined.
+detect_mem_mb() {
+    local kb mb="" limit
+    if [[ -r /proc/meminfo ]]; then
+        kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null) || kb=""
+        [[ "$kb" =~ ^[0-9]+$ ]] && mb=$((kb / 1024))
+    fi
+    for f in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do
+        if [[ -r "$f" ]]; then
+            limit=$(cat "$f" 2>/dev/null) || continue
+            # "max" or a huge sentinel means unlimited.
+            if [[ "$limit" =~ ^[0-9]+$ && "$limit" -lt 1125899906842624 ]]; then
+                limit=$((limit / 1048576))
+                if [[ -z "$mb" || "$limit" -lt "$mb" ]]; then mb="$limit"; fi
+            fi
+            break
+        fi
+    done
+    echo "$mb"
+}
+
+detect_cpus() {
+    local n
+    n=$(nproc 2>/dev/null) || n=$(getconf _NPROCESSORS_ONLN 2>/dev/null) ||
+        n=$(sysctl -n hw.ncpu 2>/dev/null) || n=""
+    if [[ "$n" =~ ^[0-9]+$ && "$n" -gt 0 ]]; then
+        echo "$n"
+    else
+        echo 4
+    fi
+}
+if [[ -n "${BD_TEST_PARALLEL:-}" ]]; then
+    DEFAULT_PARALLEL="$BD_TEST_PARALLEL"
+    PARALLEL_WHY="BD_TEST_PARALLEL=$BD_TEST_PARALLEL"
+else
+    CPUS=$(detect_cpus)
+    MEM_MB=$(detect_mem_mb)
+    DEFAULT_PARALLEL="$CPUS"
+    if [[ -n "$MEM_MB" ]]; then
+        MEM_SLOTS=$((MEM_MB / BD_TEST_MB_PER_SLOT))
+        [[ "$MEM_SLOTS" -lt 1 ]] && MEM_SLOTS=1
+        [[ "$MEM_SLOTS" -lt "$DEFAULT_PARALLEL" ]] && DEFAULT_PARALLEL="$MEM_SLOTS"
+        PARALLEL_WHY="cpus=$CPUS mem=${MEM_MB}MiB (${BD_TEST_MB_PER_SLOT}MiB/slot) -> $DEFAULT_PARALLEL"
+    else
+        PARALLEL_WHY="cpus=$CPUS mem=unknown -> $DEFAULT_PARALLEL"
+    fi
+fi
+GO_TEST_PKG_PARALLEL="${GO_TEST_PKG_PARALLEL:-$DEFAULT_PARALLEL}"
+GO_TEST_PARALLEL="${GO_TEST_PARALLEL:-$DEFAULT_PARALLEL}"
+# TEST_JSON=<file>: run `go test -json`, keep the raw JSON in <file>, and print a
+# readable summary with the slowest packages and tests (scripts/testreport).
+# TEST_TOP sets how many slowest entries to list.
+TEST_JSON="${TEST_JSON:-}"
+TEST_TOP="${TEST_TOP:-50}"
 SKIP_PATTERN=$(build_skip_pattern)
 VERBOSE="${TEST_VERBOSE:-}"
 RUN_PATTERN="${TEST_RUN:-}"
@@ -233,6 +298,7 @@ if [[ -n "${BEADS_TEST_PREBUILT_TEST_BINARY:-}" ]]; then
         RUN_ARGS+=(-count "$COUNT")
     fi
 
+    echo "Parallelism: -parallel $GO_TEST_PARALLEL ($PARALLEL_WHY)" >&2
     echo "Running (prebuilt binary): ${RUN_ARGS[*]}" >&2
     echo "Skipping: $SKIP_PATTERN" >&2
     echo "" >&2
@@ -274,14 +340,30 @@ if [[ -n "$COVERAGE" ]]; then
     fi
 fi
 
+if [[ -n "$TEST_JSON" ]]; then
+    CMD+=(-json)
+fi
+
 CMD+=("${PACKAGES[@]}")
 
 echo "Running: ${CMD[*]}" >&2
 echo "Skipping: $SKIP_PATTERN" >&2
+echo "Parallelism: -p $GO_TEST_PKG_PARALLEL -parallel $GO_TEST_PARALLEL ($PARALLEL_WHY)" >&2
 echo "" >&2
 
-"${CMD[@]}"
-status=$?
+if [[ -n "$TEST_JSON" ]]; then
+    mkdir -p "$(dirname "$TEST_JSON")"
+    REPORT_BIN="$(mktemp "${TMPDIR:-/tmp}/testreport-XXXXXX")"
+    go build -o "$REPORT_BIN" "$REPO_ROOT/scripts/testreport"
+    # pipefail (set above) carries go test's own status through the pipe.
+    status=0
+    "${CMD[@]}" | "$REPORT_BIN" -o "$TEST_JSON" -top "$TEST_TOP" || status=$?
+    rm -f "$REPORT_BIN"
+    echo "Test JSON: $TEST_JSON" >&2
+else
+    "${CMD[@]}"
+    status=$?
+fi
 
 if [[ -n "$COVERAGE" ]]; then
     total=$(go tool cover -func="$COVERPROFILE" | awk '/^total:/ {print $NF}')

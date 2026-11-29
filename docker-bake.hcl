@@ -11,6 +11,14 @@
 # Run the test suite, or one package with its flags:
 #   docker buildx bake test
 #   $env:BD_TEST_ARGS = "./internal/config/..."; docker buildx bake test
+#
+# Every test run writes dist/test-report/: test.json (go test -json),
+# summary.txt (failures, wall time, slowest packages and tests) and exit-code.
+# -p and -parallel default to min(CPUs, available memory / 3.5 GiB), at least 1
+# (a 4-way run used ~14 GiB, so each slot is budgeted 3.5 GiB). The run prints
+# the choice as "cpus=X mem=Y -> N". Force a value with BD_TEST_PARALLEL:
+#   $env:BD_TEST_PARALLEL = "8"; docker buildx bake test
+# Use --progress=plain to see the full test output in the terminal.
 
 variable "BD_COMMIT" {
   default = ""
@@ -21,6 +29,12 @@ variable "BD_BRANCH" {
 }
 
 variable "BD_TEST_ARGS" {
+  default = ""
+}
+
+# Test parallelism for go test -p and -parallel. Empty means min(CPUs, memory
+# budget); see scripts/test.sh.
+variable "BD_TEST_PARALLEL" {
   default = ""
 }
 
@@ -42,10 +56,26 @@ target "windows-amd64" {
   output = ["type=local,dest=dist/windows-amd64"]
 }
 
-target "test" {
-  target = "test"
+# "test" runs the suite once and does two things with it: exports the report
+# and fails when any test failed. Both targets share one test-run build.
+group "test" {
+  targets = ["test-report", "test-gate"]
+}
+
+target "test-report" {
+  target = "test-report"
   args = {
-    BD_TEST_ARGS = BD_TEST_ARGS
+    BD_TEST_ARGS     = BD_TEST_ARGS
+    BD_TEST_PARALLEL = BD_TEST_PARALLEL
+  }
+  output = ["type=local,dest=dist/test-report"]
+}
+
+target "test-gate" {
+  target = "test-gate"
+  args = {
+    BD_TEST_ARGS     = BD_TEST_ARGS
+    BD_TEST_PARALLEL = BD_TEST_PARALLEL
   }
   output = ["type=cacheonly"]
 }

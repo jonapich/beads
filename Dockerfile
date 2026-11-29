@@ -46,7 +46,7 @@ RUN bash scripts/fork/check-upstream-refs.sh
 # Tests need the Dolt CLI and must not run as root: several exercise file
 # permissions that root bypasses. Keep the Dolt version in step with the
 # embedded engine in go.mod.
-FROM base AS test
+FROM base AS test-run
 ADD --checksum=sha256:a8d4c2e2e94b85fd3592cb80748044f846ccfd03d25a536ed1f754baf7da6401 \
     https://github.com/dolthub/dolt/releases/download/v2.6.0/dolt-linux-amd64.tar.gz /tmp/dolt.tar.gz
 RUN apt-get update \
@@ -63,6 +63,22 @@ COPY --chown=tester:tester . .
 # docs tests expect.
 RUN grep -rlx --include=CLAUDE.md 'AGENTS.md' . | while read -r f; do ln -sf AGENTS.md "$f"; done
 ARG BD_TEST_ARGS=""
+# Empty means min(CPUs, available memory / 3.5 GiB) (see scripts/test.sh).
+ARG BD_TEST_PARALLEL=""
+# The run always succeeds so that its report can be exported: the test status
+# goes to /home/tester/report/exit-code and the test-gate stage fails on it.
+# The report holds the raw `go test -json` stream (test.json), the readable
+# summary with the slowest packages and tests (summary.txt) and exit-code.
 RUN --mount=type=cache,id=gomod-test,target=/go/pkg/mod,uid=1000,gid=1000 \
     --mount=type=cache,id=gobuild-test,target=/home/tester/.cache/go-build,uid=1000,gid=1000 \
-    bash scripts/test.sh $BD_TEST_ARGS
+    mkdir -p /home/tester/report \
+    && { TEST_JSON=/home/tester/report/test.json bash scripts/test.sh $BD_TEST_ARGS; \
+         echo $? > /home/tester/report/exit-code; } 2>&1 | tee /home/tester/report/summary.txt
+
+FROM scratch AS test-report
+COPY --from=test-run /home/tester/report/ /
+
+FROM base AS test-gate
+COPY --from=test-run /home/tester/report/exit-code /exit-code
+RUN status="$(cat /exit-code)"; \
+    [ "$status" = 0 ] || { echo "tests failed (exit $status); see dist/test-report/summary.txt" >&2; exit 1; }
