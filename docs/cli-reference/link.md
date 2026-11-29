@@ -33,8 +33,11 @@ bd link [command]
 Attach a typed link to an issue.
 
 Links are stored in the issue's metadata as link.&lt;kind&gt; arrays. Allowed kinds
-come from config link.kinds (default: mock, artifact, capture, commit, doc).
-Adding a URL that is already linked under the same kind updates its note.
+come from config link.kinds (default: mock, artifact, capture, build, commit,
+doc). Adding a URL that is already linked under the same kind updates its note.
+
+When the issue waits on this kind (bd update --wait-on &lt;kind&gt;), the same write
+ends the wait.
 
 Examples:
   bd link add bd-123 --kind mock --url https://example.com/mock.png --note "v2, dark theme"
@@ -48,7 +51,7 @@ bd link add <id> --kind <kind> --url <url> [--note <text>] [flags]
 **Flags:**
 
 ```
-      --kind string   Link kind (config link.kinds; default mock, artifact, capture, commit, doc)
+      --kind string   Link kind (config link.kinds; default mock, artifact, capture, build, commit, doc)
       --note string   Short note shown with the link
       --url string    Link target (URL, path, or commit hash)
 ```

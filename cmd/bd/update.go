@@ -396,12 +396,13 @@ pointless).`,
 		if (len(setMetadataFlags) > 0 || len(unsetMetadataFlags) > 0) && cmd.Flags().Changed("metadata") {
 			return HandleErrorRespectJSON("cannot combine --metadata with --set-metadata or --unset-metadata")
 		}
-		stageEdits, claimAttribution, err := agentUpdateMetadataEditsSplit(cmd)
+		stageEdits, claimAttribution, agentUnsets, err := agentUpdateMetadataEditsSplit(cmd)
 		if err != nil {
 			return HandleErrorRespectJSON("%v", err)
 		}
 		setMetadataFlags = append(setMetadataFlags, stageEdits...)
 		setMetadataFlags = append(setMetadataFlags, claimAttribution...)
+		unsetMetadataFlags = append(unsetMetadataFlags, agentUnsets...)
 		if len(setMetadataFlags) > 0 {
 			updates[storageissueops.OpSetMetadata] = setMetadataFlags
 		}
@@ -1161,6 +1162,9 @@ func init() {
 	// alongside --if-assignee — which is the footgun this lifts.
 	updateCmd.Flags().String("session", "", "Claude Code session ID for status=closed, and recorded as metadata claim.session/claim.at with --claim (or set CLAUDE_SESSION_ID env var)")
 	updateCmd.Flags().String("stage", "", "Set the workflow stage: metadata stage, stage_changed_at and stage_at.<stage> (allowed values: config stage.values, any [a-z][a-z0-9_]* when unset)")
+	updateCmd.Flags().String("wait-on", "", "Record what a question bead waits on before the user can answer: a link kind (config link.kinds, e.g. mock, capture, build). Sets metadata wait, wait_at and wait_by; bd link add of the same kind clears it")
+	updateCmd.Flags().String("wait-note", "", "Short text saying what exactly the bead waits on (metadata wait_note); needs --wait-on")
+	updateCmd.Flags().Bool("clear-wait", false, "Remove the wait: unsets metadata wait, wait_note, wait_at and wait_by; cannot combine with --wait-on or --wait-note")
 	// Time-based scheduling flags (GH#820)
 	// Examples:
 	//   --due=+6h           Due in 6 hours

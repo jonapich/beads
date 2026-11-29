@@ -130,8 +130,8 @@ Any key whose name contains `api_key`, `api-key`, `secret`, `token`, or `passwor
 | `validation.metadata.mode` | — | — | `none` | Metadata schema validation |
 | `hierarchy.max-depth` | — | — | `3` | Max hierarchical ID nesting depth |
 | `stage.values` | — | — | (any) | Comma list of stage names `bd update --stage` accepts; unset accepts any `[a-z][a-z0-9_]*` name (see [Agent working memory](/multi-agent/agent-memory#stages)) |
-| `link.kinds` | — | — | `mock,artifact,capture,commit,doc` | Comma list of link kinds `bd link add` accepts |
-| `awaiting_user.labels` | — | — | `needs-decision,needs-design` | Labels that put an open issue in `bd list --awaiting-user` |
+| `link.kinds` | — | — | `mock,artifact,capture,build,commit,doc` | Comma list of link kinds `bd link add` and `bd update --wait-on` accept |
+| `awaiting_user.labels` | — | — | `needs-decision,needs-spec,needs-design,needs-playtest` | Labels that put an open issue in `bd list --awaiting-user` (see [Questions waiting on an artifact](/multi-agent/agent-memory#questions-waiting-on-an-artifact)) |
 | `ready.exclude_labels` | — | — | (none) | Labels `bd ready` always excludes, on top of `--exclude-label` |
 | `signoff.types` | — | — | (none) | Issue types whose `bd close` requires a sign-off summary (see [Sign-off](/workflows/signoff)) |
 | `signoff.labels` | — | — | (none) | Labels whose `bd close` requires a sign-off summary |

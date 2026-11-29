@@ -26,8 +26,8 @@ The key is per project (it writes `.beads/config.yaml`). With it on, `bd create`
 
 These are not stamped:
 
-- beads that carry an `awaiting_user.labels` label (by default `needs-decision`
-  and `needs-design`): they already wait for you
+- beads that carry an `awaiting_user.labels` label (by default `needs-decision`,
+  `needs-spec`, `needs-design` and `needs-playtest`): they already wait for you
 - wisps and infrastructure types (the ones `bd ready` skips, plus
   `types.infra`)
 - beads made by `bd import`, `bd create --graph`, or as the follow-up of

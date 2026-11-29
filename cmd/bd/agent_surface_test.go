@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/spf13/cobra"
 	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/issueops"
 )
@@ -236,6 +238,176 @@ func TestApplyListAgentPageAwaitingUserOrder(t *testing.T) {
 	}
 	if strings.Join(ids, "") != "bdac" {
 		t.Errorf("awaiting-user order = %v, want b d a c", ids)
+	}
+}
+
+func TestAwaitingUserOrderPutsWaitingLast(t *testing.T) {
+	row := func(id, meta string) *types.IssueWithCounts {
+		return &types.IssueWithCounts{Issue: &types.Issue{ID: id, Metadata: json.RawMessage(meta)}}
+	}
+	page := issueops.IssuePage{Items: []*types.IssueWithCounts{
+		row("a", `{"wait":"mock","wait_at":"2026-01-01T00:00:00Z"}`),
+		row("b", `{}`),
+		row("c", `{"wait":"capture","link.mock":[{"url":"u"}]}`),
+		row("d", `{"link.capture":[{"url":"u"}]}`),
+		row("e", `{"link.build":[{"url":"u"}]}`),
+	}}
+	in := listInput{agent: listAgentFilter{awaitingUser: true}}
+	var ids []string
+	for _, r := range applyListAgentPage(in, page).Items {
+		ids = append(ids, r.ID)
+	}
+	// d is ready to judge (capture), b and e are not waiting, a and c wait.
+	if strings.Join(ids, "") != "dbeac" {
+		t.Errorf("awaiting-user order = %v, want d b e a c", ids)
+	}
+}
+
+func TestAgentSurfaceDefaults(t *testing.T) {
+	// No config: build is a link kind, needs-playtest and needs-spec are
+	// awaiting labels, and a capture link makes a question ready to judge.
+	initConfigForTest(t)
+	if err := validateLinkKind("build"); err != nil {
+		t.Errorf("validateLinkKind(build) = %v", err)
+	}
+	for _, label := range []string{"needs-decision", "needs-spec", "needs-design", "needs-playtest"} {
+		if !containsString(configList(cfgAwaitingUserLabels, defaultAwaitingUserLabels), label) {
+			t.Errorf("default awaiting_user.labels lacks %s", label)
+		}
+		if !approvalExemptOnCreate([]string{label}, types.TypeTask, false) {
+			t.Errorf("approval stamping does not exempt %s", label)
+		}
+	}
+	judged := &types.IssueWithCounts{Issue: &types.Issue{Metadata: json.RawMessage(`{"link.capture":[{"url":"u"}]}`)}}
+	if !readyToJudge(judged) {
+		t.Error("a capture link does not make a question ready to judge")
+	}
+	built := &types.IssueWithCounts{Issue: &types.Issue{Metadata: json.RawMessage(`{"link.build":[{"url":"u"}]}`)}}
+	if readyToJudge(built) {
+		t.Error("a build link makes a question ready to judge; playtest questions need no artifact")
+	}
+}
+
+func TestWaitMetadataEdits(t *testing.T) {
+	now := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	set, unset := waitMetadataEdits("mock", "slider mock", "fx-coder", now)
+	if got := strings.Join(set, " "); got != "wait=mock wait_at=2026-03-04T05:06:07Z wait_by=fx-coder wait_note=slider mock" || len(unset) != 0 {
+		t.Errorf("with note: set=%q unset=%v", got, unset)
+	}
+	set, unset = waitMetadataEdits("build", "", "fx-coder", now)
+	if got := strings.Join(set, " "); got != "wait=build wait_at=2026-03-04T05:06:07Z wait_by=fx-coder" || strings.Join(unset, " ") != "wait_note" {
+		t.Errorf("without note: set=%q unset=%v", got, unset)
+	}
+	meta := json.RawMessage(`{"wait":"capture","wait_note":"lane 4","wait_at":"2026-01-01T00:00:00Z","wait_by":"a"}`)
+	if kind, note, at, by := issueWait(meta); kind != "capture" || note != "lane 4" || at != "2026-01-01T00:00:00Z" || by != "a" {
+		t.Errorf("issueWait = %q %q %q %q", kind, note, at, by)
+	}
+	if kind, _, _, _ := issueWait(nil); kind != "" {
+		t.Errorf("issueWait(nil) = %q", kind)
+	}
+}
+
+// waitTestCommand is a stand-in for bd update with the flags the agent edits read.
+func waitTestCommand(t *testing.T, args ...string) *cobra.Command {
+	t.Helper()
+	cmd := &cobra.Command{Use: "update"}
+	cmd.Flags().String("stage", "", "")
+	cmd.Flags().String("wait-on", "", "")
+	cmd.Flags().String("wait-note", "", "")
+	cmd.Flags().Bool("clear-wait", false, "")
+	cmd.Flags().Bool("claim", false, "")
+	cmd.Flags().String("session", "", "")
+	if err := cmd.ParseFlags(args); err != nil {
+		t.Fatal(err)
+	}
+	return cmd
+}
+
+func TestAgentUpdateMetadataEditsWait(t *testing.T) {
+	initConfigForTest(t)
+
+	set, unset, err := agentUpdateMetadataEdits(waitTestCommand(t, "--wait-on", "mock", "--wait-note", "slider mock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(set, "|")
+	for _, want := range []string{"wait=mock", "wait_at=20", "wait_by=", "wait_note=slider mock"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("--wait-on set edits lack %q: %v", want, set)
+		}
+	}
+	if len(unset) != 0 {
+		t.Errorf("--wait-on with a note unset %v", unset)
+	}
+
+	// Without a note the old note goes.
+	_, unset, err = agentUpdateMetadataEdits(waitTestCommand(t, "--wait-on", "capture"))
+	if err != nil || strings.Join(unset, " ") != "wait_note" {
+		t.Errorf("--wait-on without note: unset=%v err=%v", unset, err)
+	}
+
+	// --clear-wait drops all four keys and sets nothing.
+	set, unset, err = agentUpdateMetadataEdits(waitTestCommand(t, "--clear-wait"))
+	if err != nil || len(set) != 0 || strings.Join(unset, " ") != "wait wait_note wait_at wait_by" {
+		t.Errorf("--clear-wait: set=%v unset=%v err=%v", set, unset, err)
+	}
+
+	// A wait rides with --stage in the same set list.
+	set, _, err = agentUpdateMetadataEdits(waitTestCommand(t, "--stage", "code", "--wait-on", "build"))
+	if err != nil || !strings.Contains(strings.Join(set, "|"), "stage=code") || !strings.Contains(strings.Join(set, "|"), "wait=build") {
+		t.Errorf("--stage with --wait-on: set=%v err=%v", set, err)
+	}
+
+	for name, args := range map[string][]string{
+		"clear with wait-on":      {"--clear-wait", "--wait-on", "mock"},
+		"clear with wait-note":    {"--clear-wait", "--wait-note", "x"},
+		"wait-note without kind":  {"--wait-note", "x"},
+		"kind outside link.kinds": {"--wait-on", "bogus"},
+		"empty kind":              {"--wait-on", ""},
+	} {
+		if _, _, err := agentUpdateMetadataEdits(waitTestCommand(t, args...)); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	_, _, err = agentUpdateMetadataEdits(waitTestCommand(t, "--wait-on", "bogus"))
+	if err == nil || !strings.Contains(err.Error(), "link.kinds allows mock, artifact, capture, build, commit, doc") {
+		t.Errorf("bad kind error = %v, want the link.kinds message", err)
+	}
+	if set, unset, err := agentUpdateMetadataEdits(waitTestCommand(t)); err != nil || len(set) != 0 || len(unset) != 0 {
+		t.Errorf("no flags: set=%v unset=%v err=%v", set, unset, err)
+	}
+}
+
+func TestContextBundleWait(t *testing.T) {
+	details := &types.IssueDetails{Issue: types.Issue{
+		ID: "bd-1", Title: "Pick the slider", IssueType: types.TypeTask, Status: types.StatusOpen,
+		Metadata: json.RawMessage(`{"wait":"mock","wait_note":"HTML slider mock","wait_at":"2026-03-04T05:06:07Z","wait_by":"fx-coder","team":"fx"}`),
+	}}
+	b := buildContextBundle(context.Background(), nil, details, 3)
+	if b.Wait == nil || b.Wait.Kind != "mock" || b.Wait.Note != "HTML slider mock" || b.Wait.At != "2026-03-04T05:06:07Z" || b.Wait.By != "fx-coder" {
+		t.Fatalf("Wait = %+v", b.Wait)
+	}
+	if len(b.Metadata) != 1 || b.Metadata["team"] != "fx" {
+		t.Errorf("wait keys leaked into metadata: %v", b.Metadata)
+	}
+	text := renderContextText(b)
+	if !strings.Contains(text, "waiting on: mock (HTML slider mock) since 2026-03-04T05:06:07Z") {
+		t.Errorf("context text lacks the wait fact:\n%s", text)
+	}
+	if strings.Contains(text, "wait_at=") || strings.Contains(text, "## metadata\nwait") {
+		t.Errorf("wait keys appear in the metadata section:\n%s", text)
+	}
+	raw, _ := json.Marshal(b)
+	if !strings.Contains(string(raw), `"wait":{"kind":"mock","note":"HTML slider mock","at":"2026-03-04T05:06:07Z","by":"fx-coder"}`) {
+		t.Errorf("context JSON lacks the Wait object: %s", raw)
+	}
+
+	// Not waiting: no fact, no object.
+	details.Metadata = json.RawMessage(`{"team":"fx"}`)
+	b = buildContextBundle(context.Background(), nil, details, 3)
+	raw, _ = json.Marshal(b)
+	if b.Wait != nil || strings.Contains(renderContextText(b), "waiting on") || strings.Contains(string(raw), `"wait"`) {
+		t.Errorf("a bead with no wait shows one: %s", raw)
 	}
 }
 

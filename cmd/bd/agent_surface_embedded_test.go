@@ -200,6 +200,105 @@ func TestEmbeddedAgentSurface(t *testing.T) {
 		}
 	})
 
+	t.Run("wait", func(t *testing.T) {
+		q := bdCreate(t, bd, dir, "Pick the slider", "--type", "task", "--label", "needs-design")
+		ready := bdCreate(t, bd, dir, "Ready design question", "--type", "task", "--label", "needs-design")
+		play := bdCreate(t, bd, dir, "Playtest the stun", "--type", "task", "--label", "needs-playtest")
+		meta := func(id, key string) string { return strings.TrimSpace(ok(t, "show", id, "--field", "metadata."+key)) }
+
+		// Bad flag combinations write nothing.
+		if out := fails(t, "update", q.ID, "--wait-on", "bogus"); !strings.Contains(out, "link.kinds allows") {
+			t.Errorf("--wait-on bogus error = %s", out)
+		}
+		fails(t, "update", q.ID, "--wait-note", "no kind")
+		fails(t, "update", q.ID, "--clear-wait", "--wait-on", "mock")
+		fails(t, "update", q.ID, "--clear-wait", "--wait-note", "x")
+		fails(t, "show", q.ID, "--field", "metadata.wait")
+
+		ok(t, "update", q.ID, "--wait-on", "mock", "--wait-note", "slider mock")
+		if got := meta(q.ID, "wait"); got != "mock" {
+			t.Errorf("wait = %q", got)
+		}
+		if got := meta(q.ID, "wait_note"); got != "slider mock" {
+			t.Errorf("wait_note = %q", got)
+		}
+		if got := meta(q.ID, "wait_at"); !strings.HasPrefix(got, "20") {
+			t.Errorf("wait_at = %q", got)
+		}
+		if got := meta(q.ID, "wait_by"); got == "" {
+			t.Error("wait_by is empty")
+		}
+
+		// The context shows the wait, and the keys leave the metadata section.
+		text := ok(t, "show", q.ID, "--context")
+		if !strings.Contains(text, "waiting on: mock (slider mock) since 20") || strings.Contains(text, "wait_at=") || strings.Contains(text, "## metadata") {
+			t.Errorf("context text:\n%s", text)
+		}
+		var b struct {
+			Wait     *contextWait
+			Metadata map[string]string
+		}
+		decode(t, ok(t, "show", q.ID, "--context", "--json"), &b)
+		if b.Wait == nil || b.Wait.Kind != "mock" || b.Wait.Note != "slider mock" || b.Wait.By == "" || len(b.Metadata) != 0 {
+			t.Errorf("context JSON = %+v", b)
+		}
+
+		// A waiting question sorts after the ones that are ready.
+		var rows []struct{ ID string }
+		decode(t, ok(t, "list", "--awaiting-user", "--json", "--flat"), &rows)
+		pos := map[string]int{}
+		for i, r := range rows {
+			pos[r.ID] = i
+		}
+		if _, found := pos[play.ID]; !found {
+			t.Errorf("--awaiting-user lacks the needs-playtest bead: %+v", rows)
+		}
+		if pos[q.ID] != len(rows)-1 || pos[ready.ID] > pos[q.ID] {
+			t.Errorf("--awaiting-user = %+v, want %s last", rows, q.ID)
+		}
+
+		// A link of another kind leaves the wait alone.
+		var added map[string]interface{}
+		decode(t, ok(t, "link", "add", q.ID, "--kind", "artifact", "--url", "https://x/other.html", "--json"), &added)
+		if _, has := added["wait_cleared"]; has || meta(q.ID, "wait") != "mock" {
+			t.Errorf("a link of another kind touched the wait: %v", added)
+		}
+		// The matching kind clears all four keys in the same write and says so.
+		decode(t, ok(t, "link", "add", q.ID, "--kind", "mock", "--url", "https://x/slider.png", "--json"), &added)
+		if added["wait_cleared"] != true {
+			t.Errorf("link add --json = %v, want wait_cleared", added)
+		}
+		for _, key := range []string{"wait", "wait_note", "wait_at", "wait_by"} {
+			fails(t, "show", q.ID, "--field", "metadata."+key)
+		}
+		if got := meta(q.ID, "link.mock"); !strings.Contains(got, "slider.png") {
+			t.Errorf("link.mock = %q", got)
+		}
+		if out := ok(t, "link", "add", q.ID, "--kind", "mock", "--url", "https://x/slider2.png"); strings.Contains(out, "no longer waiting") {
+			t.Errorf("link add on a bead with no wait said it stopped waiting:\n%s", out)
+		}
+
+		// Text output, and a build link (a default kind now) ends a build wait.
+		ok(t, "update", play.ID, "--wait-on", "build", "--wait-note", "nightly")
+		out := ok(t, "link", "add", play.ID, "--kind", "build", "--url", "https://x/build-42")
+		if !strings.Contains(out, "no longer waiting on build") {
+			t.Errorf("link add text lacks the wait line:\n%s", out)
+		}
+		fails(t, "show", play.ID, "--field", "metadata.wait")
+
+		// A new wait without a note drops the previous note; --clear-wait drops all.
+		ok(t, "update", ready.ID, "--wait-on", "capture", "--wait-note", "lane 4 at 60 fps")
+		ok(t, "update", ready.ID, "--wait-on", "mock")
+		fails(t, "show", ready.ID, "--field", "metadata.wait_note")
+		if got := meta(ready.ID, "wait"); got != "mock" {
+			t.Errorf("rewritten wait = %q", got)
+		}
+		ok(t, "update", ready.ID, "--clear-wait")
+		for _, key := range []string{"wait", "wait_note", "wait_at", "wait_by"} {
+			fails(t, "show", ready.ID, "--field", "metadata."+key)
+		}
+	})
+
 	t.Run("claim_session_and_stale_claims", func(t *testing.T) {
 		if out, errOut, err := run(t, []string{"CLAUDE_SESSION_ID=sess-42"}, "update", dep.ID, "--claim"); err != nil {
 			t.Fatalf("claim failed: %v\n%s\n%s", err, out, errOut)

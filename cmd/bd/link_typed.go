@@ -1,7 +1,7 @@
 package main
 
-// link_typed.go: typed links on an issue (mocks, artifacts, captures, commits,
-// docs), stored as metadata link.<kind> arrays (see agent_surface.go).
+// link_typed.go: typed links on an issue (mocks, artifacts, captures, builds,
+// commits, docs), stored as metadata link.<kind> arrays (see agent_surface.go).
 //
 //	bd link add  <id> --kind mock --url <u> [--note "..."]
 //	bd link list <id> [--kind mock]
@@ -24,12 +24,15 @@ import (
 
 var linkAddCmd = &cobra.Command{
 	Use:   "add <id> --kind <kind> --url <url> [--note <text>]",
-	Short: "Attach a typed link (mock, artifact, capture, commit, doc) to an issue",
+	Short: "Attach a typed link (mock, artifact, capture, build, commit, doc) to an issue",
 	Long: `Attach a typed link to an issue.
 
 Links are stored in the issue's metadata as link.<kind> arrays. Allowed kinds
-come from config link.kinds (default: mock, artifact, capture, commit, doc).
-Adding a URL that is already linked under the same kind updates its note.
+come from config link.kinds (default: mock, artifact, capture, build, commit,
+doc). Adding a URL that is already linked under the same kind updates its note.
+
+When the issue waits on this kind (bd update --wait-on <kind>), the same write
+ends the wait.
 
 Examples:
   bd link add bd-123 --kind mock --url https://example.com/mock.png --note "v2, dark theme"
@@ -141,7 +144,10 @@ func printTypedLink(l typedLink) {
 // dropping a key whose array is empty. The patch is applied against the row
 // re-read inside the write transaction, so it can only race another edit of
 // the same link.<kind> key.
-func writeLinkKinds(ctx context.Context, id string, byKind map[string][]typedLink) error {
+//
+// extraUnset names further metadata keys to drop in the same patch (bd link add
+// uses it to clear a wait the new link satisfies).
+func writeLinkKinds(ctx context.Context, id string, byKind map[string][]typedLink, extraUnset ...string) error {
 	lifecycle, err := openIssueLifecycle()
 	if err != nil {
 		return err
@@ -164,6 +170,7 @@ func writeLinkKinds(ctx context.Context, id string, byKind map[string][]typedLin
 		}
 		patch.Metadata.Set[key] = raw
 	}
+	patch.Metadata.Unset = append(patch.Metadata.Unset, extraUnset...)
 	if len(patch.Metadata.Set) == 0 {
 		patch.Metadata.Set = nil
 	}
@@ -196,17 +203,29 @@ func runLinkEdit(ctx context.Context, rawID, kind string, edit func([]typedLink)
 		return HandleErrorRespectJSON("%v", err)
 	}
 	links, entry, status := edit(linksOfKind(meta, kind))
-	if err := writeLinkKinds(ctx, id, map[string][]typedLink{kind: links}); err != nil {
+	// A link of the kind the bead waits on ends the wait, in the same write.
+	var clearWait []string
+	if waitKind, _, _, _ := waitFromMap(meta); waitKind == kind {
+		clearWait = waitMetadataKeys
+	}
+	if err := writeLinkKinds(ctx, id, map[string][]typedLink{kind: links}, clearWait...); err != nil {
 		return HandleErrorRespectJSON("link add: %s: %v", id, err)
 	}
 	SetLastTouchedID(id)
 	last := entry
 	last.Kind = kind
 	if jsonOutput {
-		return outputJSON(map[string]interface{}{"status": status, "issue_id": id, "link": last})
+		out := map[string]interface{}{"status": status, "issue_id": id, "link": last}
+		if len(clearWait) > 0 {
+			out["wait_cleared"] = true
+		}
+		return outputJSON(out)
 	}
 	fmt.Printf("%s Link %s on %s: ", ui.RenderPass("✓"), status, id)
 	printTypedLink(last)
+	if len(clearWait) > 0 {
+		fmt.Printf("no longer waiting on %s\n", kind)
+	}
 	return nil
 }
 
@@ -254,7 +273,7 @@ func runLinkRemove(ctx context.Context, rawID, kind, url string) error {
 }
 
 func init() {
-	linkAddCmd.Flags().String("kind", "", "Link kind (config link.kinds; default mock, artifact, capture, commit, doc)")
+	linkAddCmd.Flags().String("kind", "", "Link kind (config link.kinds; default mock, artifact, capture, build, commit, doc)")
 	linkAddCmd.Flags().String("url", "", "Link target (URL, path, or commit hash)")
 	linkAddCmd.Flags().String("note", "", "Short note shown with the link")
 	linkRmCmd.Flags().String("kind", "", "Only remove the link under this kind")

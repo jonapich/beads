@@ -67,6 +67,49 @@ func TestProxiedServerAgentSurface(t *testing.T) {
 		t.Errorf("list --stage plan --has-link artifact = %+v (%v)", rows, err)
 	}
 
+	// Waits: --wait-on writes the four keys in one patch, a link of another kind
+	// leaves them, a link of the same kind (or --clear-wait) removes them.
+	for _, bad := range [][]string{
+		{"update", issue.ID, "--wait-on", "bogus"},
+		{"update", issue.ID, "--wait-note", "no kind"},
+		{"update", issue.ID, "--clear-wait", "--wait-on", "mock"},
+	} {
+		if stdout, stderr, err := bdProxiedRunBuffers(t, bd, p.dir, bad...); err == nil {
+			t.Errorf("bd %s succeeded, want failure\nstdout:\n%s\nstderr:\n%s", strings.Join(bad, " "), stdout, stderr)
+		}
+	}
+	ok("update", issue.ID, "--wait-on", "capture", "--wait-note", "lane 4 at 60 fps")
+	for key, want := range map[string]string{"wait": "capture\n", "wait_note": "lane 4 at 60 fps\n"} {
+		if got := ok("show", issue.ID, "--field", "metadata."+key); got != want {
+			t.Errorf("metadata.%s = %q, want %q", key, got, want)
+		}
+	}
+	for _, key := range []string{"wait_at", "wait_by"} {
+		if got := ok("show", issue.ID, "--field", "metadata."+key); strings.TrimSpace(got) == "" {
+			t.Errorf("metadata.%s is empty", key)
+		}
+	}
+	if ctx := ok("show", issue.ID, "--context"); !strings.Contains(ctx, "waiting on: capture (lane 4 at 60 fps) since 20") {
+		t.Errorf("context lacks the wait:\n%s", ctx)
+	}
+	var added map[string]interface{}
+	if err := json.Unmarshal([]byte(jsonPart(ok("link", "add", issue.ID, "--kind", "doc", "--url", "https://x/d.md", "--json"))), &added); err != nil || added["wait_cleared"] != nil {
+		t.Errorf("link add of another kind: %v (%v)", added, err)
+	}
+	if err := json.Unmarshal([]byte(jsonPart(ok("link", "add", issue.ID, "--kind", "capture", "--url", "https://x/c.mp4", "--json"))), &added); err != nil || added["wait_cleared"] != true {
+		t.Errorf("link add of the awaited kind: %v (%v)", added, err)
+	}
+	if _, _, err := bdProxiedRunBuffers(t, bd, p.dir, "show", issue.ID, "--field", "metadata.wait"); err == nil {
+		t.Error("metadata.wait survived the matching link")
+	}
+	ok("update", issue.ID, "--wait-on", "build")
+	ok("update", issue.ID, "--clear-wait")
+	for _, key := range []string{"wait", "wait_note", "wait_at", "wait_by"} {
+		if _, _, err := bdProxiedRunBuffers(t, bd, p.dir, "show", issue.ID, "--field", "metadata."+key); err == nil {
+			t.Errorf("metadata.%s survived --clear-wait", key)
+		}
+	}
+
 	// Sign-off: close with a summary, list it, dispute it.
 	ok("comments", "add", issue.ID, "--kind", "signoff", `{"what_changed":"x","calls_made":["y"]}`)
 	ok("close", issue.ID, "--signoff-needed")

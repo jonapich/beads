@@ -14,6 +14,15 @@ package main
 //	link.<kind>         [{"url","note","at","by"}], dropped when empty
 //	claim.session       session that made the last --claim
 //	claim.at            RFC3339 UTC time of the last --claim
+//	wait                link kind a question waits on before the user can answer
+//	                    (one of link.kinds: mock, capture, build, artifact...)
+//	wait_note           short free text saying what exactly; unset when not given
+//	wait_at             RFC3339 UTC time bd update --wait-on set the wait
+//	wait_by             actor that set the wait
+//
+// The four wait keys are set together by bd update --wait-on and dropped
+// together by bd update --clear-wait, or by bd link add of the same kind. A
+// question with no wait key is ready to answer.
 
 import (
 	"encoding/json"
@@ -35,6 +44,10 @@ const (
 	metaLinkPrefix     = "link."
 	metaClaimSession   = "claim.session"
 	metaClaimAt        = "claim.at"
+	metaWait           = "wait"
+	metaWaitNote       = "wait_note"
+	metaWaitAt         = "wait_at"
+	metaWaitBy         = "wait_by"
 
 	// commentKindHeader starts the first line of a kinded comment's text.
 	commentKindHeader = "bd-kind: "
@@ -49,11 +62,16 @@ const (
 )
 
 var (
-	defaultLinkKinds          = []string{"mock", "artifact", "capture", "commit", "doc"}
-	defaultAwaitingUserLabels = []string{"needs-decision", "needs-design"}
+	defaultLinkKinds = []string{"mock", "artifact", "capture", "build", "commit", "doc"}
+	// defaultAwaitingUserLabels: needs-decision is answerable from the text,
+	// needs-spec needs the feature defined first, needs-design needs the user to
+	// look at something, needs-playtest needs the user to play a build.
+	defaultAwaitingUserLabels = []string{"needs-decision", "needs-spec", "needs-design", "needs-playtest"}
 	// readyToJudgeLinkKinds are the link kinds that make an awaiting-user
 	// issue "ready to judge": there is something for the human to look at.
-	readyToJudgeLinkKinds = []string{"mock", "artifact"}
+	readyToJudgeLinkKinds = []string{"mock", "artifact", "capture"}
+	// waitMetadataKeys are the four keys a wait is made of.
+	waitMetadataKeys = []string{metaWait, metaWaitNote, metaWaitAt, metaWaitBy}
 
 	agentNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
@@ -115,32 +133,75 @@ func claimMetadataEdits(session string, now time.Time) []string {
 	}
 }
 
-// agentUpdateMetadataEdits turns bd update's --stage, and --claim with a
-// known session, into extra --set-metadata pairs. Both routes of bd update
-// append them to the user's own pairs, so they land in the same patch.
-func agentUpdateMetadataEdits(cmd *cobra.Command) ([]string, error) {
-	stage, claim, err := agentUpdateMetadataEditsSplit(cmd)
-	if err != nil {
-		return nil, err
+// waitMetadataEdits returns the --set-metadata pairs and the --unset-metadata
+// keys a wait on a link kind writes. The note key is unset when no note is
+// given, so a new wait never keeps the previous wait's note.
+func waitMetadataEdits(kind, note, actor string, now time.Time) (set, unset []string) {
+	set = []string{
+		metaWait + "=" + kind,
+		metaWaitAt + "=" + now.UTC().Format(time.RFC3339),
+		metaWaitBy + "=" + actor,
 	}
-	return append(stage, claim...), nil
+	if note != "" {
+		set = append(set, metaWaitNote+"="+note)
+	} else {
+		unset = []string{metaWaitNote}
+	}
+	return set, unset
 }
 
-// agentUpdateMetadataEditsSplit is agentUpdateMetadataEdits with the two kinds
-// of edit kept apart: the stage edits (--stage), and the claim attribution
-// (claim.session and claim.at, written beside a --claim when a session id is
-// known). The claim pair is attribution only, so a caller that must can drop it
-// and still make the claim (see updateWithoutClaimAttribution).
-func agentUpdateMetadataEditsSplit(cmd *cobra.Command) (stage, claim []string, err error) {
+// issueWait returns the wait recorded on the issue: the link kind it waits on
+// (empty when it is not waiting), the note, when it was set and by whom.
+func issueWait(meta json.RawMessage) (kind, note, at, by string) {
+	return waitFromMap(metadataMap(meta))
+}
+
+// waitFromMap is issueWait on already decoded metadata.
+func waitFromMap(m map[string]json.RawMessage) (kind, note, at, by string) {
+	get := func(key string) string {
+		if v, ok := m[key]; ok {
+			return metadataString(v)
+		}
+		return ""
+	}
+	return get(metaWait), get(metaWaitNote), get(metaWaitAt), get(metaWaitBy)
+}
+
+// agentUpdateMetadataEdits turns bd update's --stage, --wait-on, --clear-wait,
+// and --claim with a known session, into extra --set-metadata pairs and
+// --unset-metadata keys. Both routes of bd update append them to the user's own
+// lists, so they land in the same patch.
+func agentUpdateMetadataEdits(cmd *cobra.Command) (set, unset []string, err error) {
+	stage, claim, unset, err := agentUpdateMetadataEditsSplit(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
+	return append(stage, claim...), unset, nil
+}
+
+// agentUpdateMetadataEditsSplit is agentUpdateMetadataEdits with the kinds of
+// edit kept apart: the stage and wait edits (--stage, --wait-on; set), the keys
+// to unset (--clear-wait, and the note a --wait-on without --wait-note drops),
+// and the claim attribution (claim.session and claim.at, written beside a
+// --claim when a session id is known). The claim pair is attribution only, so a
+// caller that must can drop it and still make the claim (see
+// updateWithoutClaimAttribution).
+func agentUpdateMetadataEditsSplit(cmd *cobra.Command) (stage, claim, unset []string, err error) {
 	now := time.Now()
 	if cmd.Flags().Changed("stage") {
 		s, _ := cmd.Flags().GetString("stage")
 		s = strings.TrimSpace(s)
 		if err := validateStage(s); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		stage = stageMetadataEdits(s, now)
 	}
+	waitSet, waitUnset, err := waitFlagEdits(cmd, now)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	stage = append(stage, waitSet...)
+	unset = waitUnset
 	if isClaim, _ := cmd.Flags().GetBool("claim"); isClaim {
 		session, _ := cmd.Flags().GetString("session")
 		if session == "" {
@@ -150,7 +211,33 @@ func agentUpdateMetadataEditsSplit(cmd *cobra.Command) (stage, claim []string, e
 			claim = claimMetadataEdits(session, now)
 		}
 	}
-	return stage, claim, nil
+	return stage, claim, unset, nil
+}
+
+// waitFlagEdits reads --wait-on, --wait-note and --clear-wait of bd update.
+func waitFlagEdits(cmd *cobra.Command, now time.Time) (set, unset []string, err error) {
+	waitOn := cmd.Flags().Changed("wait-on")
+	waitNote := cmd.Flags().Changed("wait-note")
+	if clearWait, _ := cmd.Flags().GetBool("clear-wait"); clearWait {
+		if waitOn || waitNote {
+			return nil, nil, fmt.Errorf("--clear-wait cannot be combined with --wait-on or --wait-note")
+		}
+		return nil, append([]string(nil), waitMetadataKeys...), nil
+	}
+	if waitNote && !waitOn {
+		return nil, nil, fmt.Errorf("--wait-note needs --wait-on")
+	}
+	if !waitOn {
+		return nil, nil, nil
+	}
+	kind, _ := cmd.Flags().GetString("wait-on")
+	kind = strings.TrimSpace(kind)
+	if err := validateLinkKind(kind); err != nil {
+		return nil, nil, err
+	}
+	note, _ := cmd.Flags().GetString("wait-note")
+	set, unset = waitMetadataEdits(kind, strings.TrimSpace(note), currentActor(), now)
+	return set, unset, nil
 }
 
 // metadataMap decodes issue metadata into raw top-level values. A missing or

@@ -35,7 +35,7 @@ Reference for bd Latest. Generated from `bd help --all`.
   - [bd label remove](#bd-label-remove) — Remove one or more labels from one or more issues
   - [bd label rename](#bd-label-rename) — Rename a label across every issue and wisp that carries it
 - [bd link](#bd-link) — Link two issues with a dependency
-  - [bd link add](#bd-link-add) — Attach a typed link (mock, artifact, capture, commit, doc) to an issue
+  - [bd link add](#bd-link-add) — Attach a typed link (mock, artifact, capture, build, commit, doc) to an issue
   - [bd link list](#bd-link-list) — List an issue's typed links
   - [bd link rm](#bd-link-rm) — Remove a typed link from an issue
 - [bd list](#bd-list) — List issues
@@ -1195,8 +1195,11 @@ bd link [command]
 Attach a typed link to an issue.
 
 Links are stored in the issue's metadata as link.&lt;kind&gt; arrays. Allowed kinds
-come from config link.kinds (default: mock, artifact, capture, commit, doc).
-Adding a URL that is already linked under the same kind updates its note.
+come from config link.kinds (default: mock, artifact, capture, build, commit,
+doc). Adding a URL that is already linked under the same kind updates its note.
+
+When the issue waits on this kind (bd update --wait-on &lt;kind&gt;), the same write
+ends the wait.
 
 Examples:
   bd link add bd-123 --kind mock --url https://example.com/mock.png --note "v2, dark theme"
@@ -1210,7 +1213,7 @@ bd link add <id> --kind <kind> --url <url> [--note <text>] [flags]
 **Flags:**
 
 ```
-      --kind string   Link kind (config link.kinds; default mock, artifact, capture, commit, doc)
+      --kind string   Link kind (config link.kinds; default mock, artifact, capture, build, commit, doc)
       --note string   Short note shown with the link
       --url string    Link target (URL, path, or commit hash)
 ```
@@ -1260,7 +1263,7 @@ bd list [flags]
       --all                          Show all issues including closed (overrides default filter)
       --approval string              Filter by approval state: pending, approved, rejected (see bd approval)
   -a, --assignee string              Filter by assignee
-      --awaiting-user                Open issues labelled with any of config awaiting_user.labels (default needs-decision, needs-design); issues with a mock or artifact link sort first
+      --awaiting-user                Open issues labelled with any of config awaiting_user.labels (default needs-decision, needs-spec, needs-design, needs-playtest); issues with a mock, artifact or capture link sort first, issues waiting on an artifact (bd update --wait-on) last
       --brief                        Omit the free-form text (description, design, acceptance criteria, notes, payload, waiters) from each row. Filters that read those fields, such as --desc-contains, still select on them. An omitted field is indistinguishable from an empty one in --json; fetch a whole issue with bd show.
       --closed-after string          Filter issues closed after date (YYYY-MM-DD or RFC3339)
       --closed-before string         Filter issues closed before date (YYYY-MM-DD or RFC3339)
@@ -2104,6 +2107,7 @@ bd update [id...] [flags]
       --body-file string             Read description from file (use - for stdin)
       --claim                        Atomically claim the issue (sets assignee to you, status to in_progress; idempotent if already claimed by you; issues assigned to a pool alias listed in the claim.pools config are claimable too)
       --clear-notes                  Clear the notes field (--notes "" is refused: an empty value is usually a dead command substitution)
+      --clear-wait                   Remove the wait: unsets metadata wait, wait_note, wait_at and wait_by; cannot combine with --wait-on or --wait-note
       --defer string                 Defer until date (empty to clear). Issue hidden from bd ready until then, then auto-wakes to open
   -d, --description string           Issue description
       --design string                Design notes
@@ -2134,6 +2138,8 @@ bd update [id...] [flags]
       --title string                 New title
   -t, --type string                  New type (bug|feature|task|epic|chore|decision|spike|story|milestone); custom types require types.custom config; aliases: enhancement/feat→feature, dec/adr→decision
       --unset-metadata stringArray   Remove metadata key (repeatable, e.g., --unset-metadata team)
+      --wait-note string             Short text saying what exactly the bead waits on (metadata wait_note); needs --wait-on
+      --wait-on string               Record what a question bead waits on before the user can answer: a link kind (config link.kinds, e.g. mock, capture, build). Sets metadata wait, wait_at and wait_by; bd link add of the same kind clears it
 ```
 
 ## Views & Reports:

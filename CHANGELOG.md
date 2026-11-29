@@ -131,6 +131,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     <duration>` lists in-progress beads whose lease expired more than that long
     ago, or that have no lease and no heartbeat or update for that long.
 
+- **Questions for the user can say what they wait on.** A question bead (an
+  `awaiting_user.labels` label) can now record in metadata that the mock,
+  capture or build the user must look at does not exist yet, so a viewer can
+  keep it out of the user's ready list.
+  - `bd update <id> --wait-on <kind> [--wait-note "..."]` sets `wait` (a
+    `link.kinds` kind), `wait_at`, `wait_by` and `wait_note`;
+    `--clear-wait` removes all four.
+  - `bd link add <id> --kind K` ends a wait on `K` in the same write, printing
+    `no longer waiting on K` (`--json`: `"wait_cleared": true`).
+  - Defaults: `link.kinds` gains `build`, `awaiting_user.labels` gains
+    `needs-spec` (the feature itself must be defined first) and
+    `needs-playtest` (the user must play a build), and a `capture` link makes
+    a question ready to judge.
+  - `bd list --awaiting-user` sorts beads that are waiting last, and
+    `bd show --context` shows the wait.
+  - `bd prime` teaches the labels and `--wait-on`, reading both from config.
+
 - **Post-close sign-off.** An agent that closes a bead can leave a summary of
   the calls it made on the user's behalf, and the bead then waits for the
   user to approve or dispute it.

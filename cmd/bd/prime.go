@@ -866,6 +866,40 @@ Start: Check ` + "`ready`" + ` tool for available work.
 	return nil
 }
 
+// primeQuestionLabelHints say when to use each default awaiting-user label. A
+// label set through config awaiting_user.labels that is not listed here is
+// printed with a generic line.
+var primeQuestionLabelHints = map[string]string{
+	"needs-decision": "the user can answer from the bead's text alone (a choice between options)",
+	"needs-spec":     "the feature itself must be defined first, so the user answers from the text; no artifact is needed",
+	"needs-design":   "the user must look at something first (a mock, a capture, an artifact)",
+	"needs-playtest": "the user must play a build of the game to answer",
+}
+
+// primeQuestionGuidance teaches agents how to file a question for the user:
+// which awaiting label to use, and how to record that the thing the user must
+// look at or play does not exist yet. The labels and link kinds come from
+// config (awaiting_user.labels, link.kinds), so a project that changes them is
+// primed with its own vocabulary.
+func primeQuestionGuidance() string {
+	labels := configList(cfgAwaitingUserLabels, defaultAwaitingUserLabels)
+	kinds := configList(cfgLinkKinds, defaultLinkKinds)
+	var sb strings.Builder
+	sb.WriteString("\n## Questions for the user\n")
+	sb.WriteString("A bead that needs the user's answer carries one of these labels (config `awaiting_user.labels`); `bd list --awaiting-user` and bv's agent desk list them:\n")
+	for _, label := range labels {
+		hint, ok := primeQuestionLabelHints[label]
+		if !ok {
+			hint = "a question for the user"
+		}
+		fmt.Fprintf(&sb, "- `%s` - %s\n", label, hint)
+	}
+	fmt.Fprintf(&sb, "\nWhen the thing the user must look at or play does not exist yet, record what the question waits on, so it is not offered as ready: `bd update <id> --wait-on %s [--wait-note \"what exactly\"]`. "+
+		"Attaching it with `bd link add <id> --kind <same kind> --url ...` ends the wait in the same write; `bd update <id> --clear-wait` drops it by hand. "+
+		"A question with no wait is ready to answer.\n", strings.Join(kinds, "|"))
+	return sb.String()
+}
+
 // outputCLIContext outputs full CLI reference for non-MCP users
 func outputCLIContext(w io.Writer, stealthMode bool) error {
 	ephemeral := isEphemeralBranch()
@@ -1085,6 +1119,7 @@ bd update <id> --claim  # Claim it
 ` + completingWorkflow + `
 `
 	_, _ = fmt.Fprint(w, context)
+	_, _ = fmt.Fprint(w, primeQuestionGuidance())
 	if approvalRequired() {
 		_, _ = fmt.Fprint(w, "\nNew beads start pending approval (needs-approval). Pass `--approved` to bd create only when the user asked for that exact bead in their own words.\n")
 	}

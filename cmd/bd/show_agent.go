@@ -361,6 +361,14 @@ type contextTruncation struct {
 	Fetch string `json:"fetch"`
 }
 
+// contextWait is what a question bead waits on (bd update --wait-on).
+type contextWait struct {
+	Kind string `json:"kind"`
+	Note string `json:"note,omitempty"`
+	At   string `json:"at,omitempty"`
+	By   string `json:"by,omitempty"`
+}
+
 type contextBundle struct {
 	ID             string              `json:"id"`
 	Title          string              `json:"title"`
@@ -374,6 +382,7 @@ type contextBundle struct {
 	Signoff        string              `json:"signoff,omitempty"`
 	SignoffSummary string              `json:"signoff_summary,omitempty"`
 	Approval       string              `json:"approval,omitempty"`
+	Wait           *contextWait        `json:"wait,omitempty"`
 	Parent         *contextParent      `json:"parent,omitempty"`
 	Description    string              `json:"description,omitempty"`
 	Design         string              `json:"design,omitempty"`
@@ -428,6 +437,9 @@ func buildContextBundle(ctx context.Context, rd issueops.Reader, d *types.IssueD
 	b.Stage, b.StageChangedAt = issueStage(is.Metadata)
 	b.Signoff = signoffState(is.Metadata)
 	b.Approval = approvalState(is.Metadata)
+	if kind, note, at, by := issueWait(is.Metadata); kind != "" {
+		b.Wait = &contextWait{Kind: kind, Note: note, At: at, By: by}
+	}
 	if is.Status == types.StatusClosed {
 		if c, body := latestSignoffSummary(d.Comments); c != nil {
 			b.SignoffSummary = renderSignoffSummary(body)
@@ -472,7 +484,7 @@ func buildContextBundle(ctx context.Context, rd issueops.Reader, d *types.IssueD
 	meta := metadataMap(is.Metadata)
 	keys := make([]string, 0, len(meta))
 	for k := range meta {
-		if k == metaStage || k == metaStageChangedAt || strings.HasPrefix(k, metaLinkPrefix) {
+		if k == metaStage || k == metaStageChangedAt || strings.HasPrefix(k, metaLinkPrefix) || containsString(waitMetadataKeys, k) {
 			continue
 		}
 		keys = append(keys, k)
@@ -664,6 +676,16 @@ func renderContextText(b *contextBundle) string {
 		s := "stage: " + b.Stage
 		if b.StageChangedAt != "" {
 			s += " (since " + b.StageChangedAt + ")"
+		}
+		facts = append(facts, s)
+	}
+	if b.Wait != nil {
+		s := "waiting on: " + b.Wait.Kind
+		if b.Wait.Note != "" {
+			s += " (" + b.Wait.Note + ")"
+		}
+		if b.Wait.At != "" {
+			s += " since " + b.Wait.At
 		}
 		facts = append(facts, s)
 	}

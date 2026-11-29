@@ -5,7 +5,9 @@ package main
 //	--stage <name>         metadata stage equals name
 //	--has-link <kind>      the issue carries at least one link of that kind
 //	--awaiting-user        open issues with an awaiting_user.labels label,
-//	                       the ones with a mock/artifact link ("ready to judge") first
+//	                       the ones with a mock/artifact/capture link ("ready to
+//	                       judge") first, the ones with a wait (bd update
+//	                       --wait-on) last
 //	--stale-claims <dur>   in_progress issues whose claim looks dead: the lease
 //	                       expired more than <dur> ago, or, with no lease, no
 //	                       heartbeat or update for <dur>
@@ -33,7 +35,7 @@ type listAgentFilter struct {
 func registerListAgentFlags(cmd *cobra.Command) {
 	cmd.Flags().String("stage", "", "Filter by workflow stage (metadata stage; see bd update --stage)")
 	cmd.Flags().String("has-link", "", "Filter to issues with at least one typed link of this kind (see bd link add)")
-	cmd.Flags().Bool("awaiting-user", false, "Open issues labelled with any of config awaiting_user.labels (default needs-decision, needs-design); issues with a mock or artifact link sort first")
+	cmd.Flags().Bool("awaiting-user", false, "Open issues labelled with any of config awaiting_user.labels (default needs-decision, needs-spec, needs-design, needs-playtest); issues with a mock, artifact or capture link sort first, issues waiting on an artifact (bd update --wait-on) last")
 	cmd.Flags().String("signoff", "", "Filter closed issues by sign-off state: pending, approved, disputed, waived (see bd signoff)")
 	cmd.Flags().String("approval", "", "Filter by approval state: pending, approved, rejected (see bd approval)")
 	cmd.Flags().String("stale-claims", "", "In-progress issues whose claim looks abandoned: lease expired more than this long ago, or no lease and no heartbeat/update for this long (e.g. 30m, 2h)")
@@ -153,10 +155,32 @@ func applyListAgentPage(in listInput, page issueops.IssuePage) issueops.IssuePag
 	}
 	if f.awaitingUser {
 		sort.SliceStable(page.Items, func(a, b int) bool {
-			return readyToJudge(page.Items[a]) && !readyToJudge(page.Items[b])
+			ra, rb := awaitingRank(page.Items[a]), awaitingRank(page.Items[b])
+			return ra < rb
 		})
 	}
 	return page
+}
+
+// awaitingRank orders the --awaiting-user list: questions that wait on
+// nothing first (those with a mock, artifact or capture link ahead of the
+// rest), then the ones recorded as waiting (bd update --wait-on).
+func awaitingRank(row *types.IssueWithCounts) int {
+	if isWaiting(row) {
+		return 2
+	}
+	if readyToJudge(row) {
+		return 0
+	}
+	return 1
+}
+
+func isWaiting(row *types.IssueWithCounts) bool {
+	if row == nil || row.Issue == nil {
+		return false
+	}
+	kind, _, _, _ := issueWait(row.Issue.Metadata)
+	return kind != ""
 }
 
 func readyToJudge(row *types.IssueWithCounts) bool {

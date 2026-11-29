@@ -4420,21 +4420,24 @@ bd link
 
 bd link add
   use: "add <id> --kind <kind> --url <url> [--note <text>]"
-  short: "Attach a typed link (mock, artifact, capture, commit, doc) to an issue"
+  short: "Attach a typed link (mock, artifact, capture, build, commit, doc) to an issue"
   hidden: false
   runnable: true
   long:
     | Attach a typed link to an issue.
     |
     | Links are stored in the issue's metadata as link.<kind> arrays. Allowed kinds
-    | come from config link.kinds (default: mock, artifact, capture, commit, doc).
-    | Adding a URL that is already linked under the same kind updates its note.
+    | come from config link.kinds (default: mock, artifact, capture, build, commit,
+    | doc). Adding a URL that is already linked under the same kind updates its note.
+    |
+    | When the issue waits on this kind (bd update --wait-on <kind>), the same write
+    | ends the wait.
     |
     | Examples:
     |   bd link add bd-123 --kind mock --url https://example.com/mock.png --note "v2, dark theme"
     |   bd link add bd-123 --kind commit --url abc1234
     |   bd list --has-link mock
-  flag --kind type=string default="" usage="Link kind (config link.kinds; default mock, artifact, capture, commit, doc)"
+  flag --kind type=string default="" usage="Link kind (config link.kinds; default mock, artifact, capture, build, commit, doc)"
   flag --note type=string default="" usage="Short note shown with the link"
   flag --url type=string default="" usage="Link target (URL, path, or commit hash)"
 
@@ -4496,7 +4499,7 @@ bd list
   flag --all type=bool default="false" usage="Show all issues including closed (overrides default filter)"
   flag --approval type=string default="" usage="Filter by approval state: pending, approved, rejected (see bd approval)"
   flag --assignee -a type=string default="" usage="Filter by assignee"
-  flag --awaiting-user type=bool default="false" usage="Open issues labelled with any of config awaiting_user.labels (default needs-decision, needs-design); issues with a mock or artifact link sort first"
+  flag --awaiting-user type=bool default="false" usage="Open issues labelled with any of config awaiting_user.labels (default needs-decision, needs-spec, needs-design, needs-playtest); issues with a mock, artifact or capture link sort first, issues waiting on an artifact (bd update --wait-on) last"
   flag --brief type=bool default="false" usage="Omit the free-form text (description, design, acceptance criteria, notes, payload, waiters) from each row. Filters that read those fields, such as --desc-contains, still select on them. An omitted field is indistinguishable from an empty one in --json; fetch a whole issue with bd show."
   flag --closed-after type=string default="" usage="Filter issues closed after date (YYYY-MM-DD or RFC3339)"
   flag --closed-before type=string default="" usage="Filter issues closed before date (YYYY-MM-DD or RFC3339)"
@@ -7409,6 +7412,7 @@ bd update
   flag --body-file type=string default="" annotations={cobra_annotation_mutually_exclusive=["stdin body-file"]} usage="Read description from file (use - for stdin)"
   flag --claim type=bool default="false" usage="Atomically claim the issue (sets assignee to you, status to in_progress; idempotent if already claimed by you; issues assigned to a pool alias listed in the claim.pools config are claimable too)"
   flag --clear-notes type=bool default="false" annotations={cobra_annotation_mutually_exclusive=["clear-notes notes" "clear-notes append-notes"]} usage="Clear the notes field (--notes \"\" is refused: an empty value is usually a dead command substitution)"
+  flag --clear-wait type=bool default="false" usage="Remove the wait: unsets metadata wait, wait_note, wait_at and wait_by; cannot combine with --wait-on or --wait-note"
   flag --defer type=string default="" usage="Defer until date (empty to clear). Issue hidden from bd ready until then, then auto-wakes to open"
   flag --description -d type=string default="" annotations={cobra_annotation_mutually_exclusive=["stdin description"]} usage="Issue description"
   flag --description-file type=string default="" hidden annotations={cobra_annotation_mutually_exclusive=["stdin description-file"]} usage="Alias for --body-file"
@@ -7441,6 +7445,8 @@ bd update
   flag --title type=string default="" usage="New title"
   flag --type -t type=string default="" usage="New type (bug|feature|task|epic|chore|decision|spike|story|milestone); custom types require types.custom config; aliases: enhancement/feat→feature, dec/adr→decision"
   flag --unset-metadata type=stringArray default="[]" usage="Remove metadata key (repeatable, e.g., --unset-metadata team)"
+  flag --wait-note type=string default="" usage="Short text saying what exactly the bead waits on (metadata wait_note); needs --wait-on"
+  flag --wait-on type=string default="" usage="Record what a question bead waits on before the user can answer: a link kind (config link.kinds, e.g. mock, capture, build). Sets metadata wait, wait_at and wait_by; bd link add of the same kind clears it"
 
 bd upgrade
   use: "upgrade"

@@ -22,7 +22,7 @@ changes below.
 | Builds and tests run through `docker buildx bake`; nothing reaches upstream infrastructure | [Installation](/getting-started/installation) |
 | Embedded Dolt collects garbage automatically, and `bd dolt push` skips a push with nothing to send | [Configuration](/reference/configuration#automatic-garbage-collection) |
 | `bd prime`'s default briefing stays under the hook output limit | [IDE setup](/getting-started/ide-setup) |
-| `bd show --field` / `--section` / `--context`, stages, typed links, kinded comments, the awaiting-user inbox, and stale-claim listing | [Agent Working Memory](/multi-agent/agent-memory) |
+| `bd show --field` / `--section` / `--context`, stages, typed links, kinded comments, the awaiting-user inbox (`needs-decision`, `needs-spec`, `needs-design`, `needs-playtest`, with `bd update --wait-on` for questions whose artifact does not exist yet), and stale-claim listing | [Agent Working Memory](/multi-agent/agent-memory) |
 | Post-close sign-off: `bd close --signoff-file`, `bd signoff`, `bd list --signoff` | [Sign-off](/workflows/signoff) |
 | Approval gate on new beads: `approval.required`, `bd approval`, `bd create --approved`, `bd list --approval` | [Approval](/workflows/approval) |
 | Claim leases last 60 minutes by default, configurable with `bd config set lease.ttl 2h`, for claims, `bd heartbeat` and the default `bd reclaim` grace window, including the claims and heartbeats a `bd serve` process executes | [Configuration](/reference/configuration#claim-lease-length) |

@@ -131,13 +131,58 @@ up together for the human.
 
 ```bash
 bd label add bd-c3d4 needs-decision
-bd list --awaiting-user                                   # mock/artifact-linked ones first
+bd list --awaiting-user                                   # ready ones first, waiting ones last
 bd config set ready.exclude_labels "needs-decision,needs-design"
 bd ready                                                  # never shows them now
 ```
 
-`awaiting_user.labels` sets which labels count. Beads with a mock or artifact
-link sort first, because they are ready to judge.
+`awaiting_user.labels` sets which labels count (default `needs-decision`,
+`needs-spec`, `needs-design`, `needs-playtest`). Beads with a mock, artifact or
+capture link sort first, because they are ready to judge, and beads recorded as
+waiting (see below) sort last.
+
+## Questions waiting on an artifact
+
+A question bead says what the user must do to answer it by its label:
+
+| Label | The user answers by |
+|---|---|
+| `needs-decision` | reading the bead: the options are in its text |
+| `needs-spec` | defining the feature first (for example, deciding the trinket collection before trinkets are built); answerable from the text, no artifact needed |
+| `needs-design` | looking at something: a mock, an artifact, a capture |
+| `needs-playtest` | playing the game: a build |
+
+Often the thing to look at or play does not exist yet when the agent files the
+question. Record what the question waits on, so a viewer such as `bv` can keep
+it out of the user's ready list until then:
+
+```bash
+bd create --title "Pick the slider style" --type task --label needs-design
+bd update bd-c3d4 --wait-on mock --wait-note "HTML slider mock from fx-coder"
+# later, when the mock exists:
+bd link add bd-c3d4 --kind mock --url https://example.com/slider.html
+# bd link add: no longer waiting on mock
+```
+
+`--wait-on` takes a link kind (`link.kinds`: `mock`, `artifact`, `capture`,
+`build` by default, so the kind always names something `bd link add` can
+attach). It writes the metadata `wait` (the kind), `wait_at` (RFC3339 UTC) and
+`wait_by` (the actor), plus `wait_note` when `--wait-note` is given. A new
+`--wait-on` without a note drops the previous note.
+
+`bd link add <id> --kind K` clears the wait in the same write when the bead
+waits on `K`: it unsets all four keys and says `no longer waiting on K`
+(`--json` adds `"wait_cleared": true`). A link of another kind leaves the wait
+alone. A URL pasted in a comment does not clear it; only `bd link add` does.
+`bd update <id> --clear-wait` removes the wait by hand. `--clear-wait` cannot
+be combined with `--wait-on` or `--wait-note`, and `--wait-note` needs
+`--wait-on`.
+
+A question with no `wait` key is ready to answer, so existing beads keep
+working. `bd show <id> --context` shows `waiting on: K (note) since <time>` (and
+a `wait` object with `--json`) and leaves the four keys out of its metadata
+section. `bd prime` teaches agents these conventions, using the labels and link
+kinds from config.
 
 ## Spotting an abandoned claim
 
