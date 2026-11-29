@@ -374,7 +374,8 @@ State lives in metadata (approval, approval_at, approval_by, approval_note); the
 needs-approval label marks the pending ones. The toggle only decides what new
 beads start as: turning it off leaves the beads already pending pending.
 
-bd create --approved (and bd q --approved) creates an already-approved bead.
+bd create --approved (also on bd q, bd todo add and bd create-form) creates an
+already-approved bead; on bd create --graph it covers every node of the plan.
 Use it only when the user asked for that exact bead in their own words.
 
 Examples:
@@ -773,6 +774,7 @@ bd create-form [flags]
 **Flags:**
 
 ```
+      --approved        With config approval.required: create the issue already approved (skips the needs-approval stamp); use only when the user asked for this exact issue in their own words. Ignored when approval.required is off
       --parent string   Parent issue ID for creating a hierarchical child (e.g., 'bd-a3f8e9')
 ```
 
@@ -1997,6 +1999,7 @@ bd todo add <title> [flags]
 **Flags:**
 
 ```
+      --approved             With config approval.required: create the issue already approved (skips the needs-approval stamp); use only when the user asked for this exact issue in their own words. Ignored when approval.required is off
   -d, --description string   Description
   -p, --priority int         Priority (0-4, default 2) (default 2)
 ```

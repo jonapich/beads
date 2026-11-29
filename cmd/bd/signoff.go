@@ -184,15 +184,13 @@ func primePendingSignoffCount() int {
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	if !usesProxiedServer() && store == nil {
-		if err := ensureStoreActiveForPrime(ctx); err != nil || store == nil {
-			return 0
-		}
-	}
-	rd, err := openIssueReader()
+	// primeIssueReader opens a provider scoped to this read on a proxied-server
+	// workspace (bd prime opens none), so the count is not always zero there.
+	rd, release, err := primeIssueReader(ctx)
 	if err != nil {
 		return 0
 	}
+	defer release()
 	limit := 0
 	page, err := rd.List(ctx, issueops.ListRequest{
 		Status:         string(types.StatusClosed),

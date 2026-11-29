@@ -72,7 +72,7 @@ type createInput struct {
 // graphApplyOptions projects the plan-wide CLI flags into the options every
 // graph validation/materialization helper takes.
 func (in createInput) graphApplyOptions() GraphApplyOptions {
-	return GraphApplyOptions{Ephemeral: in.ephemeral, NoHistory: in.noHistory, Force: in.force}
+	return GraphApplyOptions{Ephemeral: in.ephemeral, NoHistory: in.noHistory, Force: in.force, Approved: in.approved}
 }
 
 // graphApplyOptionsFromFlags is the embedded-path projection of the plan-wide
@@ -84,6 +84,7 @@ func graphApplyOptionsFromFlags(cmd *cobra.Command) GraphApplyOptions {
 	in.ephemeral, _ = cmd.Flags().GetBool("ephemeral")
 	in.noHistory, _ = cmd.Flags().GetBool("no-history")
 	in.force, _ = cmd.Flags().GetBool("force")
+	in.approved, _ = cmd.Flags().GetBool("approved")
 	return in.graphApplyOptions()
 }
 
@@ -360,11 +361,6 @@ func rejectSingleIssueFlagsForGraph(cmd *cobra.Command) error {
 	// already honors, so the flag is refused rather than accepted and ignored.
 	if cmd.Flags().Changed("storage-class") {
 		return HandleError("--storage-class is not valid with --graph (set storage_class per node in the plan instead)")
-	}
-	// A graph plan is not stamped by approval.required, so there is nothing for
-	// --approved to skip; accepting it silently would say otherwise.
-	if cmd.Flags().Changed("approved") {
-		return HandleError("--approved is not valid with --graph (graph plans are not stamped by approval.required)")
 	}
 	return nil
 }

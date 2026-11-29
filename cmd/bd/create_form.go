@@ -47,6 +47,7 @@ type createFormValues struct {
 	ExternalRef        string
 	Dependencies       []string
 	ParentID           string // Parent issue ID for hierarchical child creation
+	Approved           bool   // --approved: with approval.required, create already approved
 }
 
 // parseCreateFormInput parses raw form input into a createFormValues struct.
@@ -128,6 +129,13 @@ func CreateIssueFromFormValues(ctx context.Context, s storage.DoltStorage, fv *c
 
 	labels := mergeCreateLabels(fv.Labels, inheritedLabels)
 
+	// approval.required: a non-exempt issue starts pending the user's approval
+	// (or already approved, with --approved).
+	labels, metadata, err := stampApprovalOnCreate(labels, nil, types.IssueType(fv.IssueType), false, fv.Approved)
+	if err != nil {
+		return nil, fmt.Errorf("approval: %w", err)
+	}
+
 	issue := &types.Issue{
 		Title:              fv.Title,
 		Description:        fv.Description,
@@ -140,6 +148,7 @@ func CreateIssueFromFormValues(ctx context.Context, s storage.DoltStorage, fv *c
 		ExternalRef:        externalRefPtr,
 		CreatedBy:          getActorWithGit(), // GH#748: track who created the issue
 		Labels:             labels,
+		Metadata:           metadata,
 	}
 
 	if explicitID != "" {
@@ -370,6 +379,7 @@ func runCreateForm(cmd *cobra.Command) error {
 
 	fv := parseCreateFormInput(raw)
 	fv.ParentID = parentID
+	fv.Approved, _ = cmd.Flags().GetBool("approved")
 
 	issue, err := CreateIssueFromFormValues(rootCtx, store, fv, currentActor())
 	if err != nil {
@@ -403,5 +413,6 @@ func printCreatedIssue(issue *types.Issue) {
 func init() {
 	// Note: --json flag is defined as a persistent flag in main.go
 	createFormCmd.Flags().String("parent", "", "Parent issue ID for creating a hierarchical child (e.g., 'bd-a3f8e9')")
+	createFormCmd.Flags().Bool("approved", false, approvedFlagUsage)
 	rootCmd.AddCommand(createFormCmd)
 }

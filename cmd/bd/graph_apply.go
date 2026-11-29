@@ -111,6 +111,7 @@ type GraphApplyOptions struct {
 	Ephemeral bool
 	NoHistory bool
 	Force     bool // --force: allow explicit IDs with foreign prefixes
+	Approved  bool // --approved: with approval.required, every non-exempt node is created already approved
 }
 
 func (opts GraphApplyOptions) Validate() error {
@@ -829,6 +830,15 @@ func graphApplyNodeIssue(node GraphApplyNode, opts GraphApplyOptions, createdBy,
 		estimatedMinutes = node.Estimate
 	}
 
+	// approval.required: a non-exempt node starts pending the user's approval
+	// (or already approved, with the plan-wide --approved), exactly as a single
+	// bd create would. Every path (embedded, proxied, dry-run, validation)
+	// materializes through here, so the stamp cannot be sidestepped.
+	labels, metadataJSON, err := stampApprovalOnCreate(node.Labels, metadataJSON, issueType, ephemeral, opts.Approved)
+	if err != nil {
+		return nil, fmt.Errorf("node %q: %w", node.Key, err)
+	}
+
 	issue := buildCreateIssue(createIssueParams{
 		ID:                 node.ID,
 		Title:              node.Title,
@@ -846,7 +856,7 @@ func graphApplyNodeIssue(node GraphApplyNode, opts GraphApplyOptions, createdBy,
 		StorageClass:       storageClass,
 		CreatedBy:          createdBy,
 		Owner:              owner,
-		Labels:             node.Labels,
+		Labels:             labels,
 		MolType:            types.MolType(node.MolType),
 		WispType:           types.WispType(node.WispType),
 		EventKind:          node.EventKind,

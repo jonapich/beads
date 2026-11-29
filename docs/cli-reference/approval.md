@@ -29,7 +29,8 @@ State lives in metadata (approval, approval_at, approval_by, approval_note); the
 needs-approval label marks the pending ones. The toggle only decides what new
 beads start as: turning it off leaves the beads already pending pending.
 
-bd create --approved (and bd q --approved) creates an already-approved bead.
+bd create --approved (also on bd q, bd todo add and bd create-form) creates an
+already-approved bead; on bd create --graph it covers every node of the plan.
 Use it only when the user asked for that exact bead in their own words.
 
 Examples:

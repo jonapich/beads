@@ -21,9 +21,11 @@ package main
 // pending pending until someone approves them.
 //
 // Which creates are stamped: every create made through bd create (single,
-// --file), bd create's proxied twin and bd q, except the exempt ones
-// (approvalExemptOnCreate). bd import, bd create --graph and the follow-up
-// bd signoff --dispute opens go through other doors and are never stamped.
+// --file, --graph), bd create's proxied twin, bd q, bd todo add and bd
+// create-form, except the exempt ones (approvalExemptOnCreate). --approved is
+// accepted on each of them (on --graph it covers the whole plan). bd import,
+// formula cooks and the follow-up bd signoff --dispute opens go through other
+// doors and are never stamped.
 
 import (
 	"context"
@@ -62,6 +64,10 @@ const (
 
 	// approvalAtCreateNote is the note a bead created with --approved carries.
 	approvalAtCreateNote = "approved at create"
+
+	// approvedFlagUsage is the --approved help text of the commands that
+	// create beads one at a time (bd todo add, bd create-form).
+	approvedFlagUsage = "With config approval.required: create the issue already approved (skips the needs-approval stamp); use only when the user asked for this exact issue in their own words. Ignored when approval.required is off"
 )
 
 var approvalStates = []string{approvalPending, approvalApproved, approvalRejected}
@@ -510,7 +516,8 @@ State lives in metadata (approval, approval_at, approval_by, approval_note); the
 needs-approval label marks the pending ones. The toggle only decides what new
 beads start as: turning it off leaves the beads already pending pending.
 
-bd create --approved (and bd q --approved) creates an already-approved bead.
+bd create --approved (also on bd q, bd todo add and bd create-form) creates an
+already-approved bead; on bd create --graph it covers every node of the plan.
 Use it only when the user asked for that exact bead in their own words.
 
 Examples:

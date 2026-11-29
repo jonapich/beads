@@ -33,6 +33,7 @@ bd todo add <title> [flags]
 **Flags:**
 
 ```
+      --approved             With config approval.required: create the issue already approved (skips the needs-approval stamp); use only when the user asked for this exact issue in their own words. Ignored when approval.required is off
   -d, --description string   Description
   -p, --priority int         Priority (0-4, default 2) (default 2)
 ```

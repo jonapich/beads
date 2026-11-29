@@ -293,7 +293,8 @@ bd approval
     | needs-approval label marks the pending ones. The toggle only decides what new
     | beads start as: turning it off leaves the beads already pending pending.
     |
-    | bd create --approved (and bd q --approved) creates an already-approved bead.
+    | bd create --approved (also on bd q, bd todo add and bd create-form) creates an
+    | already-approved bead; on bd create --graph it covers every node of the plan.
     | Use it only when the user asked for that exact bead in their own words.
     |
     | Examples:
@@ -1515,6 +1516,7 @@ bd create-form
     |   - Enter: Submit the form (on the last field or submit button)
     |   - Ctrl+C: Cancel and exit
     |   - Arrow keys: Navigate within select fields
+  flag --approved type=bool default="false" usage="With config approval.required: create the issue already approved (skips the needs-approval stamp); use only when the user asked for this exact issue in their own words. Ignored when approval.required is off"
   flag --parent type=string default="" usage="Parent issue ID for creating a hierarchical child (e.g., 'bd-a3f8e9')"
 
 bd cursor-hook
@@ -7281,6 +7283,7 @@ bd todo add
   short: "Add a new TODO item"
   hidden: false
   runnable: true
+  flag --approved type=bool default="false" usage="With config approval.required: create the issue already approved (skips the needs-approval stamp); use only when the user asked for this exact issue in their own words. Ignored when approval.required is off"
   flag --description -d type=string default="" usage="Description"
   flag --priority -p type=int default="2" usage="Priority (0-4, default 2)"
 

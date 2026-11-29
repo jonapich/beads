@@ -76,7 +76,6 @@ func TestEmbeddedPrime(t *testing.T) {
 		t.Fatalf("bd remember failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
 	}
 
-
 	t.Run("prime_memories_only", func(t *testing.T) {
 		out := bdPrime(t, bd, dir, "--memories-only")
 		if !strings.Contains(out, "prime-test-mem") {

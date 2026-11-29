@@ -169,12 +169,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Approval gate on new beads.** With `bd config set approval.required true`,
   every new bead starts pending the user's approval, so an agent never starts
   work nobody asked for.
-  - `bd create` (single issue and `--file`) and `bd q` give a non-exempt bead
-    the `needs-approval` label and the metadata `approval=pending`,
-    `approval_at`, `approval_by`. Beads with an `awaiting_user.labels` label,
-    wisps, infrastructure types, `bd import`, `bd create --graph` and
-    sign-off dispute follow-ups are not stamped. `--approved` on `bd create`
-    and `bd q` records `approval=approved` instead.
+  - `bd create` (single issue, `--file` and `--graph`), `bd q`, `bd todo add`
+    and `bd create-form` give a non-exempt bead the `needs-approval` label and
+    the metadata `approval=pending`, `approval_at`, `approval_by`. Beads with
+    an `awaiting_user.labels` label, wisps, infrastructure types, `bd import`
+    and sign-off dispute follow-ups are not stamped. `--approved` on those
+    commands records `approval=approved` instead (on `bd create --graph` it
+    covers every node of the plan).
   - `bd ready` (and `bd ready --claim`) never returns a bead that carries
     `needs-approval`, whether or not the toggle is still on, and
     `bd update --claim` refuses it.

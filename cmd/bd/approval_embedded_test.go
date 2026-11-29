@@ -192,6 +192,48 @@ func TestEmbeddedApproval(t *testing.T) {
 		}
 	}
 
+	// create --graph stamps each node, not the exempt ones; --approved covers the
+	// whole plan.
+	plan := dir + string(os.PathSeparator) + "plan.json"
+	if err := os.WriteFile(plan, []byte(`{"nodes":[{"key":"g1","title":"Graph one"},{"key":"g2","title":"Graph two","labels":["needs-decision"]}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	graphIDs := func(args ...string) map[string]string {
+		t.Helper()
+		var res GraphApplyResult
+		if err := json.Unmarshal([]byte(jsonPart(ok(append([]string{"create", "--graph", plan, "--json"}, args...)...))), &res); err != nil || len(res.IDs) != 2 {
+			t.Fatalf("create --graph: %+v (%v)", res, err)
+		}
+		return res.IDs
+	}
+	g := graphIDs()
+	if state(g["g1"]) != "pending" || !hasLabel(g["g1"]) {
+		t.Errorf("--graph: the plain node: state %q, label %t", state(g["g1"]), hasLabel(g["g1"]))
+	}
+	if state(g["g2"]) != "" || hasLabel(g["g2"]) {
+		t.Errorf("--graph: the needs-decision node was stamped")
+	}
+	ga := graphIDs("--approved")
+	if state(ga["g1"]) != "approved" || hasLabel(ga["g1"]) || state(ga["g2"]) != "" {
+		t.Errorf("--graph --approved: g1 state %q label %t, g2 state %q", state(ga["g1"]), hasLabel(ga["g1"]), state(ga["g2"]))
+	}
+
+	// bd todo add stamps like any create.
+	todoOut := ok("todo", "add", "Pending todo", "--json")
+	var todo struct{ ID string }
+	if err := json.Unmarshal([]byte(jsonPart(todoOut)), &todo); err != nil || todo.ID == "" {
+		t.Fatalf("todo add --json = %s (%v)", todoOut, err)
+	}
+	if state(todo.ID) != "pending" || !hasLabel(todo.ID) {
+		t.Errorf("todo add: state %q, label %t", state(todo.ID), hasLabel(todo.ID))
+	}
+	if err := json.Unmarshal([]byte(jsonPart(ok("todo", "add", "Approved todo", "--approved", "--json"))), &todo); err != nil || todo.ID == "" {
+		t.Fatal(err)
+	}
+	if state(todo.ID) != "approved" || hasLabel(todo.ID) {
+		t.Errorf("todo add --approved: state %q, label %t", state(todo.ID), hasLabel(todo.ID))
+	}
+
 	// Readiness: pending beads never show, with the toggle on or off.
 	for _, id := range []string{a.ID, q, child.ID} {
 		if ids := readyIDs(); contains(ids, id) {

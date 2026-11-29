@@ -72,6 +72,14 @@ var addTodoCmd = &cobra.Command{
 
 		ctx := rootCtx
 
+		// approval.required: a TODO starts pending the user's approval (or already
+		// approved, with --approved), like any other new bead.
+		approved, _ := cmd.Flags().GetBool("approved")
+		labels, metadata, err := stampApprovalOnCreate(nil, nil, types.TypeTask, false, approved)
+		if err != nil {
+			return HandleError("%v", err)
+		}
+
 		issueType := types.TypeTask
 		issue := &types.Issue{
 			Title:       title,
@@ -82,6 +90,8 @@ var addTodoCmd = &cobra.Command{
 			Assignee:    getActorWithGit(),
 			Owner:       getOwner(),
 			CreatedBy:   getActorWithGit(),
+			Labels:      labels,
+			Metadata:    metadata,
 		}
 
 		if err := getStore().CreateIssue(ctx, issue, getActorWithGit()); err != nil {
@@ -258,6 +268,7 @@ func init() {
 	// Add flags
 	addTodoCmd.Flags().IntP("priority", "p", issueops.DefaultCreatePriority, "Priority (0-4, default 2)")
 	addTodoCmd.Flags().StringP("description", "d", "", "Description")
+	addTodoCmd.Flags().Bool("approved", false, approvedFlagUsage)
 
 	listTodosCmd.Flags().Bool("all", false, "Show all TODOs including completed")
 

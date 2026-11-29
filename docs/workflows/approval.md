@@ -20,9 +20,10 @@ bd config set approval.required true
 ```
 
 The key is per project (it writes `.beads/config.yaml`). With it on, `bd create`
-(including `--file`) and `bd q` stamp every new bead: it gets the
-`needs-approval` label and the metadata `approval=pending`, `approval_at` and
-`approval_by`. Children of an approved epic start pending too.
+(including `--file` and `--graph`), `bd q`, `bd todo add` and `bd create-form`
+stamp every new bead: it gets the `needs-approval` label and the metadata
+`approval=pending`, `approval_at` and `approval_by`. Children of an approved
+epic start pending too.
 
 These are not stamped:
 
@@ -30,7 +31,7 @@ These are not stamped:
   `needs-spec`, `needs-design` and `needs-playtest`): they already wait for you
 - wisps and infrastructure types (the ones `bd ready` skips, plus
   `types.infra`)
-- beads made by `bd import`, `bd create --graph`, or as the follow-up of
+- beads made by `bd import`, a formula cook, or as the follow-up of
   `bd signoff --dispute`
 
 A bead you want approved from the start takes `--approved`. Agents should pass
@@ -39,10 +40,14 @@ it only when you asked for that exact bead in your own words:
 ```bash
 bd create "Fix the login redirect" --approved
 bd q "Fix the login redirect" --approved
+bd todo add "Fix the login redirect" --approved
+bd create --graph plan.json --approved
 ```
 
-`--approved` records `approval=approved` and `approval_note="approved at
-create"` and adds no label. It is ignored while the toggle is off.
+`--approved` on `bd create --graph` covers every node of the plan, and
+`bd create-form` takes it too. It records `approval=approved` and
+`approval_note="approved at create"` and adds no label. It is ignored while the
+toggle is off.
 
 ## Review
 

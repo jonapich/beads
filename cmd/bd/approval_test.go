@@ -284,13 +284,98 @@ func TestGatherCreateInputNoStampWhenToggleOff(t *testing.T) {
 	}
 }
 
-func TestCreateGraphRejectsApproved(t *testing.T) {
+// --approved is plan-wide on --graph (beads-c3r.5): it reaches the options every
+// graph path materializes nodes with, on the proxied and the embedded route.
+func TestCreateGraphAcceptsApproved(t *testing.T) {
 	approvalToggle(t, true)
 	cmd := newCreateFlagsCommand(t, "--graph", "plan.json", "--approved")
-	var err error
-	stderr := captureStderr(t, func() { _, err = gatherCreateInput(cmd, nil) })
-	if err == nil || !strings.Contains(stderr, "--approved is not valid with --graph") {
-		t.Errorf("--graph --approved: err %v, stderr %q", err, stderr)
+	in, err := gatherCreateInput(cmd, nil)
+	if err != nil {
+		t.Fatalf("--graph --approved: %v", err)
+	}
+	if !in.graphApplyOptions().Approved || !graphApplyOptionsFromFlags(cmd).Approved {
+		t.Errorf("--approved did not reach the graph options: %+v / %+v", in.graphApplyOptions(), graphApplyOptionsFromFlags(cmd))
+	}
+	if graphApplyOptionsFromFlags(newCreateFlagsCommand(t, "--graph", "plan.json")).Approved {
+		t.Error("a graph create without --approved carries Approved")
+	}
+}
+
+func TestGraphApplyNodeIssueStampsApproval(t *testing.T) {
+	approvalToggle(t, true)
+	yes := true
+	nodes := []GraphApplyNode{
+		{Key: "plain", Title: "plain", Labels: []string{"a"}, Metadata: map[string]json.RawMessage{"k": json.RawMessage(`1`)}},
+		{Key: "parked", Title: "parked", Labels: []string{"needs-decision"}},
+		{Key: "gate", Title: "gate", Type: string(types.TypeGate)},
+		{Key: "wisp", Title: "wisp", Ephemeral: &yes},
+		{Key: "selfapproved", Title: "selfapproved", Metadata: map[string]json.RawMessage{metaApproval: json.RawMessage(`"approved"`)}},
+	}
+	issues := make(map[string]*types.Issue, len(nodes))
+	for _, n := range nodes {
+		issue, err := graphApplyNodeIssue(n, GraphApplyOptions{}, "actor", "")
+		if err != nil {
+			t.Fatalf("%s: %v", n.Key, err)
+		}
+		issues[n.Key] = issue
+	}
+
+	plain := issues["plain"]
+	if !slices.Equal(plain.Labels, []string{"a", labelNeedsApproval}) || approvalState(plain.Metadata) != approvalPending || string(metadataMap(plain.Metadata)["k"]) != "1" {
+		t.Errorf("plain node: labels %v, metadata %s", plain.Labels, plain.Metadata)
+	}
+	for _, key := range []string{"parked", "gate", "wisp"} {
+		if slices.Contains(issues[key].Labels, labelNeedsApproval) || approvalState(issues[key].Metadata) != "" {
+			t.Errorf("exempt node %s was stamped: labels %v, metadata %s", key, issues[key].Labels, issues[key].Metadata)
+		}
+	}
+	// A plan cannot approve its own node by writing the metadata key.
+	if got := issues["selfapproved"]; !slices.Contains(got.Labels, labelNeedsApproval) || approvalState(got.Metadata) != approvalPending {
+		t.Errorf("a node carrying approval metadata skipped the gate: labels %v, metadata %s", got.Labels, got.Metadata)
+	}
+
+	// The plan-wide --approved records approval and adds no label; exempt nodes
+	// stay untouched.
+	approved, err := graphApplyNodeIssue(nodes[0], GraphApplyOptions{Approved: true}, "actor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(approved.Labels, labelNeedsApproval) || approvalState(approved.Metadata) != approvalApproved {
+		t.Errorf("--approved node: labels %v, metadata %s", approved.Labels, approved.Metadata)
+	}
+	parked, err := graphApplyNodeIssue(nodes[1], GraphApplyOptions{Approved: true}, "actor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approvalState(parked.Metadata) != "" {
+		t.Errorf("--approved stamped an exempt node: %s", parked.Metadata)
+	}
+}
+
+func TestGraphApplyNodeIssueNoStampWhenToggleOff(t *testing.T) {
+	approvalToggle(t, false)
+	issue, err := graphApplyNodeIssue(GraphApplyNode{Key: "n", Title: "n", Labels: []string{"a"}}, GraphApplyOptions{Approved: true}, "actor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(issue.Labels, []string{"a"}) || issue.Metadata != nil {
+		t.Errorf("toggle off: labels %v, metadata %s", issue.Labels, issue.Metadata)
+	}
+}
+
+func TestBuildGraphApplyBatchRequestStampsApproval(t *testing.T) {
+	approvalToggle(t, true)
+	plan := &GraphApplyPlan{Nodes: []GraphApplyNode{{Key: "a", Title: "a"}, {Key: "b", Title: "b", Labels: []string{"needs-design"}}}}
+	req, err := buildGraphApplyBatchRequest(plan, GraphApplyOptions{}, "actor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := req.Items[0].Create.Issue, req.Items[1].Create.Issue
+	if !slices.Contains(a.Labels, labelNeedsApproval) || approvalState(a.Metadata) != approvalPending {
+		t.Errorf("node a: labels %v, metadata %s", a.Labels, a.Metadata)
+	}
+	if slices.Contains(b.Labels, labelNeedsApproval) || approvalState(b.Metadata) != "" {
+		t.Errorf("node b (needs-design) was stamped: labels %v, metadata %s", b.Labels, b.Metadata)
 	}
 }
 

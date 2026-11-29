@@ -62,13 +62,36 @@ func TestProxiedServerPrime(t *testing.T) {
 		assertNoEmbeddedStore(t, p)
 	})
 
-	t.Run("full_prime_appends_memories_section", func(t *testing.T) {
+	// Since 97b4ebb05 the default and --full briefings leave persistent
+	// memories out (they would crowd the hook output limit); only
+	// --memories-only prints them.
+	t.Run("full_prime_omits_memories_section", func(t *testing.T) {
 		t.Parallel()
 		p := newSharedProxiedProject(t, bd, "ppr2")
-		bdProxiedMem(t, bd, p.dir, "remember", "full prime carries memories in proxied mode", "--key", "full-prime-check")
+		bdProxiedMem(t, bd, p.dir, "remember", "full prime leaves memories out in proxied mode", "--key", "full-prime-check")
 		out := bdProxiedMem(t, bd, p.dir, "prime", "--full")
-		if !strings.Contains(out, "## Persistent Memories") || !strings.Contains(out, "full-prime-check") {
-			t.Errorf("expected memories section with key 'full-prime-check' in full prime output, got: %s", out)
+		if strings.Contains(out, "## Persistent Memories") || strings.Contains(out, "full-prime-check") {
+			t.Errorf("full prime must not carry the memories section, got: %s", out)
+		}
+		if !strings.Contains(out, "SESSION CLOSE PROTOCOL") {
+			t.Errorf("expected the workflow briefing in full prime output, got: %s", out)
+		}
+		assertNoEmbeddedStore(t, p)
+	})
+
+	// bd prime opens no provider on a proxied-server workspace, so the pending
+	// sign-off count has to open one of its own (beads-c3r.6).
+	t.Run("pending_signoff_count_on_proxied_workspace", func(t *testing.T) {
+		t.Parallel()
+		p := newSharedProxiedProject(t, bd, "ppr5")
+		issue := bdProxiedCreate(t, bd, p.dir, "Closed and awaiting sign-off")
+		bdProxiedClose(t, bd, p.dir, issue.ID)
+		if stdout, stderr, err := bdProxiedRunBuffers(t, bd, p.dir, "signoff", issue.ID, "--request"); err != nil {
+			t.Fatalf("bd signoff --request failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+		}
+		out := bdProxiedMem(t, bd, p.dir, "prime")
+		if !strings.Contains(out, "1 closed issue(s) await the user's sign-off") {
+			t.Errorf("expected the pending sign-off count in proxied prime output, got: %s", out)
 		}
 		assertNoEmbeddedStore(t, p)
 	})

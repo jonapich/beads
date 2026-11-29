@@ -4,6 +4,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -84,6 +86,36 @@ func TestProxiedServerApproval(t *testing.T) {
 	parked := bdProxiedCreate(t, bd, p.dir, "Parked", "--labels", "needs-decision")
 	if got := field(parked.ID, "metadata.approval"); got != "" {
 		t.Errorf("a needs-decision bead was stamped: %q", got)
+	}
+
+	// bd todo add and bd create --graph stamp like any other create.
+	var todo struct{ ID string }
+	if err := json.Unmarshal([]byte(jsonPart(ok("todo", "add", "Pending todo", "--json"))), &todo); err != nil || todo.ID == "" {
+		t.Fatalf("todo add --json: %v", err)
+	}
+	if got := field(todo.ID, "metadata.approval"); got != "pending" || !strings.Contains(field(todo.ID, "labels"), "needs-approval") {
+		t.Fatalf("todo add: approval %q, labels %q", got, field(todo.ID, "labels"))
+	}
+	plan := filepath.Join(p.dir, "plan.json")
+	if err := os.WriteFile(plan, []byte(`{"nodes":[{"key":"g1","title":"Graph one"},{"key":"g2","title":"Graph two","labels":["needs-decision"]}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var graph GraphApplyResult
+	if err := json.Unmarshal([]byte(jsonPart(ok("create", "--graph", plan, "--json"))), &graph); err != nil || len(graph.IDs) != 2 {
+		t.Fatalf("create --graph --json: %+v (%v)", graph, err)
+	}
+	if got := field(graph.IDs["g1"], "metadata.approval"); got != "pending" || !strings.Contains(field(graph.IDs["g1"], "labels"), "needs-approval") {
+		t.Fatalf("graph g1: approval %q, labels %q", got, field(graph.IDs["g1"], "labels"))
+	}
+	if got := field(graph.IDs["g2"], "metadata.approval"); got != "" {
+		t.Errorf("a needs-decision graph node was stamped: %q", got)
+	}
+	var graphApproved GraphApplyResult
+	if err := json.Unmarshal([]byte(jsonPart(ok("create", "--graph", plan, "--approved", "--json"))), &graphApproved); err != nil || len(graphApproved.IDs) != 2 {
+		t.Fatalf("create --graph --approved --json: %+v (%v)", graphApproved, err)
+	}
+	if got := field(graphApproved.IDs["g1"], "metadata.approval"); got != "approved" || strings.Contains(field(graphApproved.IDs["g1"], "labels"), "needs-approval") {
+		t.Errorf("graph --approved g1: approval %q", got)
 	}
 
 	if readyHas(a.ID) || readyHas(q) || !readyHas(before.ID) || !readyHas(approved.ID) {

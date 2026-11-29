@@ -506,7 +506,6 @@ func GetClaudePluginVersion() (version string, installed bool, err error) {
 	return "", false, nil
 }
 
-
 // CheckClaudeSettingsHealth validates that Claude Code settings files are well-formed JSON.
 // Malformed settings silently break hooks and plugin detection. It checks the
 // files Claude Code loads hooks from in a session started in repoPath, the

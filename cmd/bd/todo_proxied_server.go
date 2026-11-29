@@ -42,6 +42,14 @@ func runTodoAddProxiedServer(cmd *cobra.Command, ctx context.Context, args []str
 		return HandleError("proxied-server UOW provider not initialized")
 	}
 
+	// approval.required: a TODO starts pending the user's approval (or already
+	// approved, with --approved), like any other new bead.
+	approved, _ := cmd.Flags().GetBool("approved")
+	labels, metadata, err := stampApprovalOnCreate(nil, nil, types.TypeTask, false, approved)
+	if err != nil {
+		return HandleError("%v", err)
+	}
+
 	issue := &types.Issue{
 		Title:       title,
 		Description: description,
@@ -51,10 +59,11 @@ func runTodoAddProxiedServer(cmd *cobra.Command, ctx context.Context, args []str
 		Assignee:    getActorWithGit(),
 		Owner:       getOwner(),
 		CreatedBy:   getActorWithGit(),
+		Metadata:    metadata,
 	}
 
 	res, err := uow.RunTxResult(ctx, uowProvider, func(ctx context.Context, uw uow.UnitOfWork) (*types.Issue, string, error) {
-		result, err := uw.IssueUseCase().CreateIssue(ctx, domain.CreateIssueParams{Issue: issue}, getActorWithGit())
+		result, err := uw.IssueUseCase().CreateIssue(ctx, domain.CreateIssueParams{Issue: issue, Labels: labels}, getActorWithGit())
 		if err != nil {
 			return nil, "", err
 		}

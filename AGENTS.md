@@ -149,13 +149,14 @@ go test ./internal/git/...                         # Windows host gate when touc
 ```
 
 - **Full-run budget: about 8 minutes.** `docker buildx bake test` sizes
-  parallelism to CPUs and memory, then writes `dist/test-report/summary.txt`
-  with the wall time and the slowest packages and tests. It is the only full
-  run. Don't run the full suite with the Dolt-server env
-  (`BEADS_TEST_ENV_RUN_DOLT=1`) or a pinned `-p 4`; that takes hours. Use that
-  env only for the few tests that need it, picked with `BD_TEST_ARGS`. Run the
-  full suite once per batch of changes, not per change. If a full run passes
-  10 minutes, read the summary and fix the slow tests before adding more.
+  parallelism to CPUs and memory, then writes a report (summary.txt) to
+  `dist/test-report` (a build output, not a tracked file) with the wall time and
+  the slowest packages and tests. It is the only full run. Don't run the full
+  suite with the Dolt-server env (`BEADS_TEST_ENV_RUN_DOLT=1`) or a pinned
+  `-p 4`; that takes hours. Use that env only for the few tests that need it,
+  picked with `BD_TEST_ARGS`. Run the full suite once per batch of changes, not
+  per change. If a full run passes 10 minutes, read the summary and fix the slow
+  tests before adding more.
 - A passing run says nothing about a test that never ran, such as one skipped or
   matched by no filter. Count it only when the log shows `--- PASS: TestName`.
   [engdocs/TESTING.md](engdocs/TESTING.md) covers test design.

@@ -534,6 +534,48 @@ func TestCreateIssueFromFormValues(t *testing.T) {
 	})
 }
 
+// With approval.required on, the form stamps a new issue pending approval,
+// records approval at create with Approved, and leaves exempt ones alone.
+func TestCreateIssueFromFormValuesStampsApproval(t *testing.T) {
+	approvalToggle(t, true)
+	testDB := filepath.Join(t.TempDir(), ".beads", "beads.db")
+	s := newTestStore(t, testDB)
+	ctx := context.Background()
+
+	pending, err := CreateIssueFromFormValues(ctx, s, &createFormValues{Title: "Pending form issue", Priority: 2, IssueType: "task", Labels: []string{"a"}}, "test")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	labels, err := s.GetLabels(ctx, pending.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsString(labels, labelNeedsApproval) || !containsString(labels, "a") {
+		t.Errorf("pending labels = %v", labels)
+	}
+	if got := approvalState(pending.Metadata); got != approvalPending {
+		t.Errorf("pending state = %q (metadata %s)", got, pending.Metadata)
+	}
+
+	approved, err := CreateIssueFromFormValues(ctx, s, &createFormValues{Title: "Approved form issue", Priority: 2, IssueType: "task", Approved: true}, "test")
+	if err != nil {
+		t.Fatalf("create approved: %v", err)
+	}
+	labels, _ = s.GetLabels(ctx, approved.ID)
+	if containsString(labels, labelNeedsApproval) || approvalState(approved.Metadata) != approvalApproved {
+		t.Errorf("approved: labels %v, metadata %s", labels, approved.Metadata)
+	}
+
+	parked, err := CreateIssueFromFormValues(ctx, s, &createFormValues{Title: "Parked form issue", Priority: 2, IssueType: "task", Labels: []string{"needs-decision"}}, "test")
+	if err != nil {
+		t.Fatalf("create parked: %v", err)
+	}
+	labels, _ = s.GetLabels(ctx, parked.ID)
+	if containsString(labels, labelNeedsApproval) || approvalState(parked.Metadata) != "" {
+		t.Errorf("a needs-decision form issue was stamped: labels %v, metadata %s", labels, parked.Metadata)
+	}
+}
+
 func TestCreateIssueFromFormValues_WithParent(t *testing.T) {
 	tmpDir := t.TempDir()
 	testDB := filepath.Join(tmpDir, ".beads", "beads.db")
