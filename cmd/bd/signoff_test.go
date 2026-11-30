@@ -29,22 +29,57 @@ func TestRenderSignoffSummary(t *testing.T) {
 
 func TestSignoffPatch(t *testing.T) {
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	p := signoffPatch(signoffPending, "", "", now)
+	p := signoffPatch(signoffPending, "", "", "", now)
 	if string(p.Metadata.Set[metaSignoff]) != `"pending"` || string(p.Metadata.Set[metaSignoffAt]) != `"2026-01-02T03:04:05Z"` {
 		t.Errorf("pending set = %v", p.Metadata.Set)
 	}
 	if len(p.Labels.Add) != 1 || p.Labels.Add[0] != labelNeedsSignoff || len(p.Labels.Remove) != 0 {
 		t.Errorf("pending labels = %+v", p.Labels)
 	}
-	if strings.Join(p.Metadata.Unset, ",") != metaSignoffNote+","+metaSignoffFollowup {
+	if strings.Join(p.Metadata.Unset, ",") != metaSignoffNote+","+metaSignoffFollowup+","+metaSignoffResolvedBy {
 		t.Errorf("pending unset = %v", p.Metadata.Unset)
 	}
-	p = signoffPatch(signoffDisputed, "wrong", "bd-9", now)
+	p = signoffPatch(signoffDisputed, "wrong", "bd-9", "", now)
 	if string(p.Metadata.Set[metaSignoffNote]) != `"wrong"` || string(p.Metadata.Set[metaSignoffFollowup]) != `"bd-9"` {
 		t.Errorf("disputed set = %v", p.Metadata.Set)
 	}
 	if len(p.Labels.Remove) != 1 || p.Labels.Remove[0] != labelNeedsSignoff {
 		t.Errorf("disputed labels = %+v", p.Labels)
+	}
+}
+
+func TestSignoffPatchHandedOff(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	p := signoffPatch(signoffHandedOff, "wrong", "bd-9", "bd-9", now)
+	if string(p.Metadata.Set[metaSignoff]) != `"handed_off"` ||
+		string(p.Metadata.Set[metaSignoffNote]) != `"wrong"` ||
+		string(p.Metadata.Set[metaSignoffFollowup]) != `"bd-9"` ||
+		string(p.Metadata.Set[metaSignoffResolvedBy]) != `"bd-9"` {
+		t.Errorf("handed_off set = %v", p.Metadata.Set)
+	}
+	if len(p.Metadata.Unset) != 0 {
+		t.Errorf("handed_off unset = %v, want none (note and follow-up are kept)", p.Metadata.Unset)
+	}
+	if len(p.Labels.Add) != 0 || len(p.Labels.Remove) != 1 || p.Labels.Remove[0] != labelNeedsSignoff {
+		t.Errorf("handed_off labels = %+v", p.Labels)
+	}
+	// Approving unsets the pointer.
+	p = signoffPatch(signoffApproved, "", "", "", now)
+	if _, set := p.Metadata.Set[metaSignoffResolvedBy]; set || !strings.Contains(strings.Join(p.Metadata.Unset, ","), metaSignoffResolvedBy) {
+		t.Errorf("approve should unset %s: set=%v unset=%v", metaSignoffResolvedBy, p.Metadata.Set, p.Metadata.Unset)
+	}
+}
+
+func TestSignoffStatesIncludeHandedOff(t *testing.T) {
+	if !containsString(signoffStates, signoffHandedOff) {
+		t.Errorf("signoffStates = %v lacks handed_off", signoffStates)
+	}
+}
+
+func TestFormatSignoffBlockHandedOff(t *testing.T) {
+	issue := &types.Issue{Status: types.StatusClosed, Metadata: json.RawMessage(`{"signoff":"handed_off","signoff_resolved_by":"bd-9"}`)}
+	if block := formatSignoffBlock(issue, nil); !strings.Contains(block, "handed_off -> bd-9") {
+		t.Errorf("formatSignoffBlock = %q", block)
 	}
 }
 

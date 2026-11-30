@@ -53,8 +53,37 @@ bd signoff bd-a1b2 --dispute "stun and stagger must stay separate"
 
 A dispute opens a follow-up bead titled `Dispute: <title>` with the same
 priority, linked `discovered-from` the closed one, and comments on the closed
-bead. The closed bead stays closed. `--request` marks an already-closed bead
-pending.
+bead. The closed bead stays closed, and its sign-off is handed off at once:
+the state becomes `handed_off` and `signoff_resolved_by` names the follow-up,
+so the bead stops showing up as a dispute nobody has taken. `--request` marks
+an already-closed bead pending.
+
+## Hand-off
+
+An agent implements the follow-up like any bead. It must close with a
+sign-off of its own, whatever `signoff.types` says: `bd close` refuses a bead
+that carries a disputed sign-off unless it gets `--signoff-file` (or an
+existing summary comment), and refuses `--no-signoff` for it, because only
+you settle your own dispute. When you approve it, `bd signoff <follow-up> --approve`
+approves everything handed off to it too, down a chain: dispute the follow-up
+and the new follow-up carries both beads, and approving the last one settles
+them all. The output lists the beads it approved along with it.
+
+If a different bead ends up resolving the dispute, point the sign-off at it:
+
+```bash
+bd signoff bd-a1b2 --hand-off bd-c3d4
+```
+
+That works on a closed bead whose sign-off is `disputed` or already
+`handed_off` (to re-point it), and refuses any other state, so an agent can't
+settle a sign-off you never reviewed. It adds the `discovered-from` link from
+`bd-c3d4` when there is none, comments on `bd-a1b2`, and is safe to run twice.
+If `bd-c3d4` is already approved, `bd-a1b2` is approved at once, since nothing
+would approve `bd-c3d4` again. `bd prime` flags closed beads still `disputed`
+(older data, or a client that wrote the dispute by hand) and tells the agent
+to run it. List the untaken ones with `bd list --signoff disputed`, the
+handed-off ones with `bd list --signoff handed_off`.
 
 `bd show` prints the summary above the description of a closed bead,
 `bd show --context` includes it, and `bd prime` tells the next session how
@@ -64,10 +93,11 @@ many beads wait for sign-off.
 
 | Metadata key | Value |
 |---|---|
-| `signoff` | `pending`, `approved`, `disputed` or `waived` |
+| `signoff` | `pending`, `approved`, `disputed`, `handed_off` or `waived` |
 | `signoff_at`, `signoff_by` | when and by whom the state was last set |
 | `signoff_note` | the dispute text or the waiver reason |
 | `signoff_followup` | the dispute's follow-up bead |
+| `signoff_resolved_by` | the bead that carries a `handed_off` sign-off now: the follow-up at dispute time, or what `--hand-off` named |
 
 The `needs-signoff` label is added while a bead is pending and removed when
 it is decided, so label-based views see the same set.

@@ -1129,6 +1129,9 @@ bd update <id> --claim  # Claim it
 	if n := primePendingSignoffCount(); n > 0 {
 		_, _ = fmt.Fprintf(w, "\n**Sign-off:** %d closed issue(s) await the user's sign-off. Remind the user; they review with `bd list --signoff pending` and `bd signoff <id>`.\n", n)
 	}
+	if n := primeUntakenDisputeCount(); n > 0 {
+		_, _ = fmt.Fprintf(w, "\n**Disputes:** %d closed issue(s) have a disputed sign-off nobody has taken (`bd list --signoff disputed`). For each, `bd signoff <id>` shows its follow-up; run `bd signoff <id> --hand-off <follow-up-id>`.\n", n)
+	}
 
 	return nil
 }

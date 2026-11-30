@@ -165,6 +165,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `bd list --signoff pending` lists them, `bd prime` counts them, and
     `bd show` / `bd show --context` print the summary near the top of a
     closed bead.
+  - A dispute hands the sign-off off: `bd signoff <id> --dispute` leaves the
+    bead in the new state `handed_off` with `signoff_resolved_by` naming the
+    follow-up, so it stops reading as an unhandled dispute. `bd signoff
+    <follow-up> --approve` approves every bead handed off to it, down a chain.
+    `bd signoff <id> --hand-off <other-id>` points a disputed or handed-off
+    sign-off at another bead (adding the `discovered-from` link; an already
+    approved resolver approves the source at once), and `bd prime` flags
+    closed beads still `disputed`. `bd close` refuses a bead that carries a
+    handed-off sign-off unless it closes with a summary, and refuses
+    `--no-signoff` for it. `--json` output of
+    `--dispute` now reports `signoff: "handed_off"` and a `resolved_by` key.
 
 - **Approval gate on new beads.** With `bd config set approval.required true`,
   every new bead starts pending the user's approval, so an agent never starts

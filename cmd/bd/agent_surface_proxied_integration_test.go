@@ -120,7 +120,7 @@ func TestProxiedServerAgentSurface(t *testing.T) {
 		t.Errorf("show lacks SIGN-OFF:\n%s", show)
 	}
 	var disputed struct{ Signoff, Followup string }
-	if err := json.Unmarshal([]byte(jsonPart(ok("signoff", issue.ID, "--dispute", "redo it", "--json"))), &disputed); err != nil || disputed.Signoff != "disputed" || disputed.Followup == "" {
+	if err := json.Unmarshal([]byte(jsonPart(ok("signoff", issue.ID, "--dispute", "redo it", "--json"))), &disputed); err != nil || disputed.Signoff != "handed_off" || disputed.Followup == "" {
 		t.Errorf("dispute = %+v (%v)", disputed, err)
 	}
 	if got := ok("show", issue.ID, "--field", "status"); got != "closed\n" {

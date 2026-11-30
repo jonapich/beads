@@ -127,10 +127,12 @@ func TestEmbeddedSignoff(t *testing.T) {
 	if err := json.Unmarshal([]byte(ok("signoff", a.ID, "--dispute", "stun and stagger must share one formula", "--json")), &disputed); err != nil {
 		t.Fatal(err)
 	}
-	if disputed.Signoff != "disputed" || disputed.Followup == "" {
+	// The dispute hands the sign-off to its follow-up at once (user's decision,
+	// beads-761): the state is handed_off, no longer disputed.
+	if disputed.Signoff != "handed_off" || disputed.Followup == "" {
 		t.Fatalf("dispute = %+v", disputed)
 	}
-	if status(a.ID) != "closed" || state(a.ID) != "disputed" {
+	if status(a.ID) != "closed" || state(a.ID) != "handed_off" {
 		t.Errorf("after dispute: status %s, signoff %q", status(a.ID), state(a.ID))
 	}
 	if labels := ok("show", a.ID, "--field", "labels"); strings.Contains(labels, "needs-signoff") {
@@ -163,5 +165,263 @@ func TestEmbeddedSignoff(t *testing.T) {
 	ok("close", d.ID, "--no-signoff", "trivial rename")
 	if state(d.ID) != "waived" {
 		t.Errorf("waived state = %q", state(d.ID))
+	}
+}
+
+// TestEmbeddedSignoffHandOff covers the dispute hand-off (beads-761): --dispute
+// hands the source to its follow-up, approving a follow-up approves what was
+// handed off to it (through a chain), and --hand-off records or re-points it.
+func TestEmbeddedSignoffHandOff(t *testing.T) {
+	if os.Getenv("BEADS_TEST_EMBEDDED_DOLT") != "1" {
+		t.Skip("set BEADS_TEST_EMBEDDED_DOLT=1 to run embedded dolt integration tests")
+	}
+	t.Parallel()
+
+	bd := buildEmbeddedBD(t)
+	dir, _, _ := bdInit(t, bd, "--prefix", "ho")
+
+	run := func(args ...string) (string, string, error) {
+		cmd := exec.Command(bd, args...)
+		cmd.Dir = dir
+		cmd.Env = bdEnv(dir)
+		stdout, stderr, err := runCommandBuffers(t, cmd)
+		return stdout.String(), stderr.String(), err
+	}
+	ok := func(args ...string) string {
+		t.Helper()
+		out, errOut, err := run(args...)
+		if err != nil {
+			t.Fatalf("bd %s failed: %v\nstdout:\n%s\nstderr:\n%s", strings.Join(args, " "), err, out, errOut)
+		}
+		return out
+	}
+	fails := func(args ...string) string {
+		t.Helper()
+		out, errOut, err := run(args...)
+		if err == nil {
+			t.Fatalf("bd %s succeeded, want failure\nstdout:\n%s", strings.Join(args, " "), out)
+		}
+		return out + errOut
+	}
+	meta := func(id, key string) string {
+		t.Helper()
+		out, _, err := run("show", id, "--field", "metadata."+key)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(out)
+	}
+	listIDs := func(stateName string) []string {
+		t.Helper()
+		var rows []struct{ ID string }
+		if err := json.Unmarshal([]byte(ok("list", "--signoff", stateName, "--json", "--flat")), &rows); err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, r := range rows {
+			ids = append(ids, r.ID)
+		}
+		return ids
+	}
+	has := func(ids []string, id string) bool {
+		for _, v := range ids {
+			if v == id {
+				return true
+			}
+		}
+		return false
+	}
+	summary := filepath.Join(t.TempDir(), "summary.json")
+	if err := os.WriteFile(summary, []byte(`{"what_changed":"x","calls_made":["y"],"removed_or_renamed":[],"where_to_see":"z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	closeWithSignoff := func(title string) string {
+		t.Helper()
+		issue := bdCreate(t, bd, dir, title, "--type", "task")
+		ok("close", issue.ID, "--signoff-file", summary)
+		return issue.ID
+	}
+	dispute := func(id, text string) string {
+		t.Helper()
+		var out struct {
+			Signoff    string `json:"signoff"`
+			Followup   string `json:"followup"`
+			ResolvedBy string `json:"resolved_by"`
+		}
+		if err := json.Unmarshal([]byte(ok("signoff", id, "--dispute", text, "--json")), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.Signoff != "handed_off" || out.Followup == "" || out.ResolvedBy != out.Followup {
+			t.Fatalf("dispute = %+v", out)
+		}
+		return out.Followup
+	}
+
+	// Dispute hands off at once: not "disputed", listed as handed_off, linked.
+	a := closeWithSignoff("Source")
+	fu1 := dispute(a, "first reason")
+	if got := meta(a, "signoff"); got != "handed_off" {
+		t.Fatalf("source state = %q", got)
+	}
+	if got := meta(a, "signoff_resolved_by"); got != fu1 {
+		t.Errorf("signoff_resolved_by = %q, want %q", got, fu1)
+	}
+	if got := meta(a, "signoff_followup"); got != fu1 {
+		t.Errorf("signoff_followup = %q, want %q", got, fu1)
+	}
+	if has(listIDs("disputed"), a) || !has(listIDs("handed_off"), a) {
+		t.Errorf("list: disputed %v, handed_off %v", listIDs("disputed"), listIDs("handed_off"))
+	}
+	if show := ok("show", a); !strings.Contains(show, "handed_off -> "+fu1) {
+		t.Errorf("show lacks the hand-off:\n%s", show)
+	}
+	if got := ok("show", fu1, "--field", "description"); !strings.Contains(got, "--hand-off") {
+		t.Errorf("follow-up description lacks the hand-off rule: %q", got)
+	}
+	if prime := ok("prime"); strings.Contains(prime, "nobody has taken") {
+		t.Errorf("prime reports an untaken dispute for a handed-off one:\n%s", prime)
+	}
+
+	// A 2-step chain: the follow-up closes with a summary, is disputed in turn,
+	// and approving the last follow-up approves both sources.
+	// No config names sign-off here, yet the follow-up of a dispute must close
+	// with one of its own, and --no-signoff is refused: only the user settles
+	// their own dispute.
+	if out := fails("close", fu1); !strings.Contains(out, "carries the disputed sign-off of "+a) {
+		t.Errorf("plain close of the follow-up: %s", out)
+	}
+	if out := fails("close", fu1, "--no-signoff", "not needed"); !strings.Contains(out, "carries the disputed sign-off of "+a) {
+		t.Errorf("--no-signoff on the follow-up: %s", out)
+	}
+	if got := strings.TrimSpace(ok("show", fu1, "--field", "status")); got == "closed" {
+		t.Fatal("refused close still closed the follow-up")
+	}
+	ok("close", fu1, "--signoff-file", summary)
+	if got := meta(fu1, "signoff"); got != "pending" {
+		t.Errorf("follow-up after --signoff-file = %q, want pending", got)
+	}
+	fu2 := dispute(fu1, "second reason")
+	if got := meta(fu1, "signoff"); got != "handed_off" || meta(fu1, "signoff_resolved_by") != fu2 {
+		t.Errorf("fu1 = %q -> %q", got, meta(fu1, "signoff_resolved_by"))
+	}
+	if got := meta(a, "signoff_resolved_by"); got != fu1 {
+		t.Errorf("a should still point at its follow-up: %q", got)
+	}
+	ok("close", fu2, "--signoff-file", summary)
+	var approved struct {
+		Signoff      string   `json:"signoff"`
+		AlsoApproved []string `json:"also_approved"`
+	}
+	if err := json.Unmarshal([]byte(ok("signoff", fu2, "--approve", "--json")), &approved); err != nil {
+		t.Fatal(err)
+	}
+	if approved.Signoff != "approved" || !has(approved.AlsoApproved, fu1) || !has(approved.AlsoApproved, a) {
+		t.Errorf("approve = %+v, want fu1 and the source in also_approved", approved)
+	}
+	for _, id := range []string{fu2, fu1, a} {
+		if got := meta(id, "signoff"); got != "approved" {
+			t.Errorf("%s state after cascade = %q", id, got)
+		}
+	}
+	if got := meta(a, "signoff_followup"); got != fu1 {
+		t.Errorf("cascade dropped signoff_followup: %q", got)
+	}
+	if left := listIDs("handed_off"); len(left) != 0 {
+		t.Errorf("handed_off after cascade = %v", left)
+	}
+
+	// Approving an unrelated bead cascades to nothing.
+	lone := closeWithSignoff("Lone")
+	otherSrc := closeWithSignoff("Other source")
+	dispute(otherSrc, "reason")
+	ok("signoff", lone, "--approve")
+	if got := meta(otherSrc, "signoff"); got != "handed_off" {
+		t.Errorf("unrelated approve touched %s: %q", otherSrc, got)
+	}
+
+	// --hand-off refusals.
+	open := bdCreate(t, bd, dir, "Still open", "--type", "task").ID
+	if out := fails("signoff", open, "--hand-off", lone); !strings.Contains(out, "closed") {
+		t.Errorf("open source: %s", out)
+	}
+	pending := closeWithSignoff("Pending one")
+	if out := fails("signoff", pending, "--hand-off", open); !strings.Contains(out, "only a disputed sign-off can be handed off") {
+		t.Errorf("pending source: %s", out)
+	}
+	if out := fails("signoff", lone, "--hand-off", open); !strings.Contains(out, "only a disputed sign-off can be handed off") {
+		t.Errorf("approved source: %s", out)
+	}
+	noState := bdCreate(t, bd, dir, "No state", "--type", "task").ID
+	ok("close", noState)
+	if out := fails("signoff", noState, "--hand-off", open); !strings.Contains(out, "only a disputed sign-off can be handed off") {
+		t.Errorf("source without state: %s", out)
+	}
+
+	// Legacy data: a bead left "disputed" by an older bd or bv's fallback.
+	legacy := bdCreate(t, bd, dir, "Legacy dispute", "--type", "task").ID
+	ok("close", legacy)
+	ok("update", legacy, "--set-metadata", "signoff=disputed")
+	if out := fails("signoff", legacy, "--hand-off", legacy); !strings.Contains(out, "own dispute") {
+		t.Errorf("resolver == source: %s", out)
+	}
+	if out := fails("signoff", legacy, "--hand-off", "ho-doesnotexist"); !strings.Contains(out, "hand-off target") {
+		t.Error("unknown resolver should be refused")
+	}
+	if got := meta(legacy, "signoff"); got != "disputed" {
+		t.Fatalf("refusals changed the legacy state to %q", got)
+	}
+	if prime := ok("prime"); !strings.Contains(prime, "disputed sign-off nobody has taken") {
+		t.Errorf("prime lacks the untaken dispute line:\n%s", prime)
+	}
+	if !has(listIDs("disputed"), legacy) {
+		t.Errorf("list --signoff disputed = %v, want %s", listIDs("disputed"), legacy)
+	}
+
+	// --hand-off records the link (once) and the state; re-pointing works.
+	resolver := bdCreate(t, bd, dir, "Resolver", "--type", "task").ID
+	ok("signoff", legacy, "--hand-off", resolver)
+	ok("signoff", legacy, "--hand-off", resolver)
+	if got := meta(legacy, "signoff"); got != "handed_off" || meta(legacy, "signoff_resolved_by") != resolver {
+		t.Errorf("after hand-off: %q -> %q", got, meta(legacy, "signoff_resolved_by"))
+	}
+	deps := ok("dep", "list", resolver, "--json")
+	if !strings.Contains(deps, legacy) || strings.Count(deps, "discovered-from") != 1 {
+		t.Errorf("resolver deps should hold one discovered-from edge to %s: %s", legacy, deps)
+	}
+	if prime := ok("prime"); strings.Contains(prime, "nobody has taken") {
+		t.Errorf("prime still reports the dispute after the hand-off:\n%s", prime)
+	}
+	if has(listIDs("disputed"), legacy) {
+		t.Errorf("handed-off bead still listed as disputed")
+	}
+	resolver2 := bdCreate(t, bd, dir, "Other resolver", "--type", "task").ID
+	ok("signoff", legacy, "--hand-off", resolver2)
+	if got := meta(legacy, "signoff_resolved_by"); got != resolver2 {
+		t.Errorf("re-point = %q, want %q", got, resolver2)
+	}
+	// The re-pointed resolver (not the first) now carries the sign-off.
+	ok("close", resolver2, "--signoff-file", summary)
+	ok("signoff", resolver2, "--approve")
+	if got := meta(legacy, "signoff"); got != "approved" {
+		t.Errorf("legacy after approving its resolver = %q", got)
+	}
+
+	// A hand-off to a resolver the user already approved settles the source at
+	// once: nothing would ever approve that resolver again.
+	late := bdCreate(t, bd, dir, "Late dispute", "--type", "task").ID
+	ok("close", late)
+	ok("update", late, "--set-metadata", "signoff=disputed")
+	var settled struct {
+		Signoff    string `json:"signoff"`
+		ResolvedBy string `json:"resolved_by"`
+	}
+	if err := json.Unmarshal([]byte(ok("signoff", late, "--hand-off", resolver2, "--json")), &settled); err != nil {
+		t.Fatal(err)
+	}
+	if settled.Signoff != "approved" || settled.ResolvedBy != resolver2 || meta(late, "signoff") != "approved" {
+		t.Errorf("hand-off to an approved resolver = %+v, state %q", settled, meta(late, "signoff"))
+	}
+	if left := listIDs("disputed"); has(left, late) {
+		t.Errorf("settled bead still listed as disputed: %v", left)
 	}
 }

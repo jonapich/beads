@@ -13,12 +13,18 @@ package main
 //	bd signoff <id> --approve [--note "..."]
 //	bd signoff <id> --dispute "text"            follow-up bead (discovered-from), bead stays closed
 //	bd signoff <id> --request                   mark an already-closed bead pending
+//	bd signoff <id> --hand-off <resolver>       a disputed sign-off now rides on another bead
 //	bd list --signoff pending
 //
 // State lives in metadata (signoff, signoff_at, signoff_by, signoff_note,
-// signoff_followup), and the needs-signoff label tracks "pending" so label
-// views see it too. Config signoff.types / signoff.labels name the beads whose
-// close requires a summary.
+// signoff_followup, signoff_resolved_by), and the needs-signoff label tracks
+// "pending" so label views see it too. Config signoff.types / signoff.labels
+// name the beads whose close requires a summary.
+//
+// A dispute hands the sign-off off at once: the source becomes handed_off with
+// signoff_resolved_by naming the bead that resolves it (the follow-up the
+// dispute filed, or whatever --hand-off names later). Approving that bead
+// approves the source too, along the chain of signoff_resolved_by.
 
 import (
 	"context"
@@ -42,11 +48,15 @@ const (
 	metaSignoffBy       = "signoff_by"
 	metaSignoffNote     = "signoff_note"
 	metaSignoffFollowup = "signoff_followup"
+	// metaSignoffResolvedBy names the bead that carries a handed-off sign-off
+	// now. It equals signoff_followup at dispute time and --hand-off re-points it.
+	metaSignoffResolvedBy = "signoff_resolved_by"
 
-	signoffPending  = "pending"
-	signoffApproved = "approved"
-	signoffDisputed = "disputed"
-	signoffWaived   = "waived"
+	signoffPending   = "pending"
+	signoffApproved  = "approved"
+	signoffDisputed  = "disputed"
+	signoffHandedOff = "handed_off"
+	signoffWaived    = "waived"
 
 	labelNeedsSignoff  = "needs-signoff"
 	commentKindSignoff = "signoff"
@@ -55,7 +65,7 @@ const (
 	cfgSignoffLabels = "signoff.labels"
 )
 
-var signoffStates = []string{signoffPending, signoffApproved, signoffDisputed, signoffWaived}
+var signoffStates = []string{signoffPending, signoffApproved, signoffDisputed, signoffHandedOff, signoffWaived}
 
 // signoffSummaryKeys are the summary's JSON keys, in display order: the calls
 // made on the user's behalf first, because they are what the user signs off.
@@ -128,7 +138,7 @@ func renderSignoffSummary(body string) string {
 }
 
 // signoffPatch builds the metadata and label edit for a state change.
-func signoffPatch(state, note, followup string, now time.Time) issueops.IssuePatch {
+func signoffPatch(state, note, followup, resolvedBy string, now time.Time) issueops.IssuePatch {
 	patch := issueops.IssuePatch{}
 	patch.Metadata.Set = map[string]json.RawMessage{
 		metaSignoff:   storageString(state),
@@ -144,6 +154,7 @@ func signoffPatch(state, note, followup string, now time.Time) issueops.IssuePat
 	}
 	setOrUnset(metaSignoffNote, note)
 	setOrUnset(metaSignoffFollowup, followup)
+	setOrUnset(metaSignoffResolvedBy, resolvedBy)
 	if state == signoffPending {
 		patch.Labels.Add = []string{labelNeedsSignoff}
 	} else {
@@ -165,6 +176,9 @@ func formatSignoffBlock(issue *types.Issue, comments []*types.Comment) string {
 		state = "no state"
 	}
 	var sb strings.Builder
+	if by := metadataStringOf(issue.Metadata, metaSignoffResolvedBy); by != "" && state == signoffHandedOff {
+		state += " -> " + by
+	}
 	fmt.Fprintf(&sb, "\n%s %s\n", ui.RenderBold("SIGN-OFF:"), state)
 	if c != nil {
 		for _, line := range strings.Split(renderSignoffSummary(body), "\n") {
@@ -174,10 +188,26 @@ func formatSignoffBlock(issue *types.Issue, comments []*types.Comment) string {
 	return sb.String()
 }
 
+// metadataStringOf returns one metadata key as a plain string ("" when absent).
+func metadataStringOf(meta json.RawMessage, key string) string {
+	if v, ok := metadataMap(meta)[key]; ok {
+		return metadataString(v)
+	}
+	return ""
+}
+
 // primePendingSignoffCount counts closed issues awaiting sign-off for bd
 // prime, best effort: any failure to reach the store reads as zero, so prime
 // never fails or stalls a session start over it.
-func primePendingSignoffCount() int {
+func primePendingSignoffCount() int { return primeSignoffStateCount(signoffPending) }
+
+// primeUntakenDisputeCount counts closed issues whose sign-off is disputed and
+// that no other bead has taken over (bd signoff --hand-off). bd signoff
+// --dispute hands off at once, so these come from older data or from a client
+// that wrote the dispute by hand.
+func primeUntakenDisputeCount() int { return primeSignoffStateCount(signoffDisputed) }
+
+func primeSignoffStateCount(state string) int {
 	ctx := context.Background()
 	if timeout := primeStoreTimeout(); timeout > 0 {
 		var cancel context.CancelFunc
@@ -194,7 +224,7 @@ func primePendingSignoffCount() int {
 	limit := 0
 	page, err := rd.List(ctx, issueops.ListRequest{
 		Status:         string(types.StatusClosed),
-		MetadataFields: map[string]string{metaSignoff: signoffPending},
+		MetadataFields: map[string]string{metaSignoff: state},
 		Limit:          &limit,
 		SkipCounts:     true,
 	})
@@ -209,7 +239,7 @@ func storageString(s string) json.RawMessage {
 	return b
 }
 
-func applySignoffState(ctx context.Context, id, state, note, followup string) error {
+func applySignoffState(ctx context.Context, id, state, note, followup, resolvedBy string) error {
 	lifecycle, err := openIssueLifecycle()
 	if err != nil {
 		return err
@@ -221,7 +251,7 @@ func applySignoffState(ctx context.Context, id, state, note, followup string) er
 	_, err = lifecycle.Update(opsCtx, issueops.UpdateRequest{
 		Actor:   currentActor(),
 		IssueID: id,
-		Patch:   signoffPatch(state, note, followup, time.Now()),
+		Patch:   signoffPatch(state, note, followup, resolvedBy, time.Now()),
 	})
 	if err != nil {
 		return err
@@ -326,9 +356,6 @@ func planCloseSignoff(ctx context.Context, cmd *cobra.Command, args []string) (*
 	waiveReason, _ := cmd.Flags().GetString("no-signoff")
 	waived := cmd.Flags().Changed("no-signoff")
 	configured := len(configList(cfgSignoffTypes, nil)) > 0 || len(configList(cfgSignoffLabels, nil)) > 0
-	if !needed && file == "" && !waived && !configured {
-		return nil, nil
-	}
 	if waived && (needed || file != "") {
 		return nil, fmt.Errorf("--no-signoff cannot be combined with --signoff-needed or --signoff-file")
 	}
@@ -337,6 +364,11 @@ func planCloseSignoff(ctx context.Context, cmd *cobra.Command, args []string) (*
 	}
 	ids := closeSignoffIDs(cmd, args)
 	if len(ids) == 0 {
+		return nil, nil
+	}
+	// Sign-off is also in play for a bead that carries a handed-off sign-off
+	// (the follow-up of a dispute), whatever the flags and config say.
+	if !needed && file == "" && !waived && !configured && !anyCarriesHandedOff(ctx, ids) {
 		return nil, nil
 	}
 	plan := &closeSignoffPlan{}
@@ -367,8 +399,17 @@ func planCloseSignoff(ctx context.Context, cmd *cobra.Command, args []string) (*
 		if err != nil {
 			continue
 		}
-		required := needed || file != "" || signoffRequiredByConfig(d)
+		// A bead that resolves a disputed sign-off must close with one of its own:
+		// approving it is what settles the sources. Only the user settles their
+		// own dispute, so --no-signoff is refused for it too.
+		var carried string
+		if sources, _ := handedOffTo(ctx, rd, id, 1); len(sources) > 0 {
+			carried = sources[0]
+		}
+		required := needed || file != "" || signoffRequiredByConfig(d) || carried != ""
 		switch {
+		case waived && carried != "":
+			return nil, fmt.Errorf("%s carries the disputed sign-off of %s; --no-signoff is refused because only the user settles their own dispute: close it with --signoff-file so the user can approve both", id, carried)
 		case waived:
 			plan.items = append(plan.items, closeSignoffItem{id: id, state: signoffWaived, note: strings.TrimSpace(waiveReason)})
 		case required:
@@ -376,6 +417,10 @@ func planCloseSignoff(ctx context.Context, cmd *cobra.Command, args []string) (*
 				// The ID is the store's (a resolved partial ID): one shell word in the
 				// command, or a placeholder named escaped after the message.
 				idArg, idNote := remedy.CommandArg(runtime.GOOS, id, "<issue-id>")
+				if carried != "" {
+					return nil, fmt.Errorf("%s carries the disputed sign-off of %s; close it with --signoff-file <file|-> with %s (or add one with 'bd comments add %s --kind signoff --json-file <file>') so the user can approve both%s",
+						id, carried, signoffSummaryExample, idArg, idNote)
+				}
 				return nil, fmt.Errorf("%s needs a sign-off summary before it closes: pass --signoff-file <file|-> with %s, add one with 'bd comments add %s --kind signoff --json-file <file>', or pass --no-signoff \"<reason>\"%s",
 					id, signoffSummaryExample, idArg, idNote)
 			}
@@ -405,7 +450,7 @@ func finishCloseSignoff(ctx context.Context, plan *closeSignoffPlan) error {
 		if err != nil || d.Status != types.StatusClosed {
 			continue
 		}
-		if err := applySignoffState(ctx, item.id, item.state, item.note, ""); err != nil {
+		if err := applySignoffState(ctx, item.id, item.state, item.note, "", ""); err != nil {
 			return fmt.Errorf("recording sign-off on %s: %w", item.id, err)
 		}
 		if !isQuiet() {
@@ -423,7 +468,7 @@ func finishCloseSignoff(ctx context.Context, plan *closeSignoffPlan) error {
 // bd signoff
 
 var signoffCmd = &cobra.Command{
-	Use:     "signoff <id> [--approve | --dispute <text> | --request]",
+	Use:     "signoff <id> [--approve | --dispute <text> | --request | --hand-off <id>]",
 	GroupID: "issues",
 	Short:   "Review, approve or dispute a closed issue's sign-off summary",
 	Long: `Review, approve or dispute a closed issue's sign-off summary.
@@ -433,19 +478,26 @@ leaves a summary (bd close --signoff-file, or a 'bd-kind: signoff' comment) and
 the issue awaits the user's sign-off. With no flag, signoff prints the state
 and the latest summary.
 
-  --approve           sign it off
+  --approve           sign it off; also signs off every issue handed off to
+                      this one (and, in turn, to those)
   --dispute "text"    open a follow-up issue (discovered-from this one, same
                       priority) carrying the text; this issue stays closed
+                      and its sign-off is handed off to the follow-up
   --request           mark an already-closed issue as awaiting sign-off
+  --hand-off <id>     hand a disputed sign-off to the issue that resolves it
+                      (state handed_off); adds a discovered-from link from
+                      that issue when it has none
 
 State lives in metadata (signoff, signoff_at, signoff_by, signoff_note,
-signoff_followup); the needs-signoff label marks the pending ones.
+signoff_followup, signoff_resolved_by); the needs-signoff label marks the
+pending ones.
 
 Examples:
   bd list --signoff pending
   bd signoff bd-123
   bd signoff bd-123 --approve
-  bd signoff bd-123 --dispute "stun and stagger must share one formula"`,
+  bd signoff bd-123 --dispute "stun and stagger must share one formula"
+  bd signoff bd-123 --hand-off bd-456`,
 	Args:          cobra.ExactArgs(1),
 	SilenceUsage:  true,
 	SilenceErrors: true,
@@ -455,17 +507,22 @@ Examples:
 		dispute, _ := cmd.Flags().GetString("dispute")
 		note, _ := cmd.Flags().GetString("note")
 		disputing := cmd.Flags().Changed("dispute")
+		handOffTo, _ := cmd.Flags().GetString("hand-off")
+		handingOff := cmd.Flags().Changed("hand-off")
 		actions := 0
-		for _, b := range []bool{approve, request, disputing} {
+		for _, b := range []bool{approve, request, disputing, handingOff} {
 			if b {
 				actions++
 			}
 		}
 		if actions > 1 {
-			return HandleErrorRespectJSON("pass only one of --approve, --dispute, --request")
+			return HandleErrorRespectJSON("pass only one of --approve, --dispute, --request, --hand-off")
 		}
 		if disputing && strings.TrimSpace(dispute) == "" {
 			return HandleErrorRespectJSON("--dispute needs the text of the dispute")
+		}
+		if handingOff && strings.TrimSpace(handOffTo) == "" {
+			return HandleErrorRespectJSON("--hand-off needs the ID of the issue that resolves the dispute")
 		}
 		if actions > 0 {
 			CheckReadonly("signoff")
@@ -486,10 +543,14 @@ Examples:
 		SetLastTouchedID(id)
 		switch {
 		case approve:
-			if err := applySignoffState(ctx, id, signoffApproved, strings.TrimSpace(note), ""); err != nil {
+			if err := applySignoffState(ctx, id, signoffApproved, strings.TrimSpace(note), "", ""); err != nil {
 				return HandleErrorRespectJSON("signoff: %s: %v", id, err)
 			}
-			return reportSignoff(id, signoffApproved, "", strings.TrimSpace(note))
+			also, err := cascadeSignoffApproval(ctx, rd, id, map[string]bool{id: true})
+			if err != nil {
+				return HandleErrorRespectJSON("signoff: %s approved, but approving what was handed off to it failed: %v", id, err)
+			}
+			return reportSignoff(signoffReport{ID: id, State: signoffApproved, Note: strings.TrimSpace(note), AlsoApproved: also})
 		case request:
 			if d.Status != types.StatusClosed {
 				return HandleErrorRespectJSON("%s is %s; sign-off applies to closed issues", id, d.Status)
@@ -498,10 +559,12 @@ Examples:
 				idArg, idNote := remedy.CommandArg(runtime.GOOS, id, "<issue-id>")
 				fmt.Fprintf(os.Stderr, "%s %s has no sign-off summary yet; add one with 'bd comments add %s --kind signoff --json-file <file>'%s\n", ui.RenderWarn("!"), id, idArg, idNote)
 			}
-			if err := applySignoffState(ctx, id, signoffPending, "", ""); err != nil {
+			if err := applySignoffState(ctx, id, signoffPending, "", "", ""); err != nil {
 				return HandleErrorRespectJSON("signoff: %s: %v", id, err)
 			}
-			return reportSignoff(id, signoffPending, "", "")
+			return reportSignoff(signoffReport{ID: id, State: signoffPending})
+		case handingOff:
+			return runSignoffHandOff(ctx, rd, d, strings.TrimSpace(handOffTo))
 		case disputing:
 			followup, err := createDisputeFollowup(ctx, d, strings.TrimSpace(dispute))
 			if err != nil {
@@ -511,13 +574,193 @@ Examples:
 			if err := addCommentAnyRoute(ctx, id, currentActor(), text); err != nil {
 				return HandleErrorRespectJSON("signoff: commenting on %s: %v", id, err)
 			}
-			if err := applySignoffState(ctx, id, signoffDisputed, strings.TrimSpace(dispute), followup); err != nil {
+			// The follow-up carries the dispute from here on: hand the sign-off to it
+			// at once so the source stops reading as a dispute nobody has taken.
+			if err := applySignoffState(ctx, id, signoffHandedOff, strings.TrimSpace(dispute), followup, followup); err != nil {
 				return HandleErrorRespectJSON("signoff: %s: %v", id, err)
 			}
-			return reportSignoff(id, signoffDisputed, followup, strings.TrimSpace(dispute))
+			return reportSignoff(signoffReport{ID: id, State: signoffHandedOff, Followup: followup, ResolvedBy: followup, Note: strings.TrimSpace(dispute), Disputed: true})
 		}
 		return showSignoff(d)
 	},
+}
+
+// handedOffTo lists the closed issues whose sign-off is handed off to
+// resolverID (state handed_off, signoff_resolved_by == resolverID). A limit of
+// 0 lists them all.
+func handedOffTo(ctx context.Context, rd issueops.Reader, resolverID string, limit int) ([]string, error) {
+	page, err := rd.List(ctx, issueops.ListRequest{
+		Status: string(types.StatusClosed),
+		MetadataFields: map[string]string{
+			metaSignoff:           signoffHandedOff,
+			metaSignoffResolvedBy: resolverID,
+		},
+		Limit:      &limit,
+		SkipCounts: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, item := range page.Items {
+		if item != nil && item.Issue != nil {
+			ids = append(ids, item.ID)
+		}
+	}
+	return ids, nil
+}
+
+// anyCarriesHandedOff reports whether any of the named issues carries a
+// handed-off sign-off. Best effort: a failure to resolve or read reads as no,
+// so bd close never fails over it.
+func anyCarriesHandedOff(ctx context.Context, ids []string) bool {
+	rd, err := openIssueReader()
+	if err != nil {
+		return false
+	}
+	for _, raw := range ids {
+		id, err := resolveLabelTarget(ctx, raw)
+		if err != nil {
+			continue
+		}
+		if sources, err := handedOffTo(ctx, rd, id, 1); err == nil && len(sources) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// cascadeSignoffApproval approves every closed issue whose sign-off was handed
+// off to resolverID, and, through the same rule, every issue handed off to
+// those: a chain of disputes settles when its last follow-up is approved. It
+// returns the ids it approved, in the order it reached them. seen guards a
+// cycle in signoff_resolved_by.
+//
+// The approved issue keeps its signoff_followup and signoff_resolved_by, so the
+// record of which bead resolved it survives; the note names that bead.
+func cascadeSignoffApproval(ctx context.Context, rd issueops.Reader, resolverID string, seen map[string]bool) ([]string, error) {
+	sources, err := handedOffTo(ctx, rd, resolverID, 0)
+	if err != nil {
+		return nil, err
+	}
+	var approved []string
+	for _, srcID := range sources {
+		if seen[srcID] {
+			continue
+		}
+		seen[srcID] = true
+		src, err := rd.Get(ctx, issueops.GetRequest{ID: srcID})
+		if err != nil {
+			return approved, fmt.Errorf("reading %s: %w", srcID, err)
+		}
+		followup := metadataStringOf(src.Metadata, metaSignoffFollowup)
+		if err := applySignoffState(ctx, srcID, signoffApproved, "resolved by "+resolverID, followup, resolverID); err != nil {
+			return approved, fmt.Errorf("approving %s: %w", srcID, err)
+		}
+		approved = append(approved, srcID)
+		more, err := cascadeSignoffApproval(ctx, rd, srcID, seen)
+		approved = append(approved, more...)
+		if err != nil {
+			return approved, err
+		}
+	}
+	return approved, nil
+}
+
+// runSignoffHandOff implements bd signoff <id> --hand-off <resolver>: the
+// sign-off of a disputed (or already handed-off) closed issue now rides on the
+// resolver bead. It refuses anything that is not a dispute, so an agent cannot
+// settle a sign-off the user never reviewed.
+func runSignoffHandOff(ctx context.Context, rd issueops.Reader, d *types.IssueDetails, resolverArg string) error {
+	id := d.ID
+	if d.Status != types.StatusClosed {
+		return HandleErrorRespectJSON("%s is %s; sign-off applies to closed issues", id, d.Status)
+	}
+	cur := signoffState(d.Metadata)
+	if cur != signoffDisputed && cur != signoffHandedOff {
+		shown := cur
+		if shown == "" {
+			shown = "none"
+		}
+		return HandleErrorRespectJSON("%s sign-off is %s; only a disputed sign-off can be handed off", id, shown)
+	}
+	resolver, err := resolveLabelTarget(ctx, resolverArg)
+	if err != nil {
+		return HandleErrorRespectJSON("hand-off target: %v", err)
+	}
+	if resolver == id {
+		return HandleErrorRespectJSON("%s cannot resolve its own dispute; name another issue", id)
+	}
+	rdet, err := rd.Get(ctx, issueops.GetRequest{ID: resolver, BriefDeps: true})
+	if err != nil {
+		return HandleErrorRespectJSON("hand-off target %s: %v", resolver, err)
+	}
+	// A hand-off back along its own chain would never settle.
+	next := metadataStringOf(rdet.Metadata, metaSignoffResolvedBy)
+	for hops := 0; next != "" && hops < 64; hops++ {
+		if next == id {
+			return HandleErrorRespectJSON("%s is already handed off to %s; handing %s off to it would loop", resolver, id, id)
+		}
+		nd, err := rd.Get(ctx, issueops.GetRequest{ID: next})
+		if err != nil {
+			break
+		}
+		next = metadataStringOf(nd.Metadata, metaSignoffResolvedBy)
+	}
+	linked := false
+	for _, dep := range rdet.Dependencies {
+		if dep != nil && dep.ID == id {
+			linked = true
+			break
+		}
+	}
+	if !linked {
+		if err := addDiscoveredFromEdge(ctx, resolver, id); err != nil {
+			return HandleErrorRespectJSON("signoff: linking %s to %s: %v", resolver, id, err)
+		}
+	}
+	if err := addCommentAnyRoute(ctx, id, currentActor(), fmt.Sprintf("Sign-off handed off to %s", resolver)); err != nil {
+		return HandleErrorRespectJSON("signoff: commenting on %s: %v", id, err)
+	}
+	note := metadataStringOf(d.Metadata, metaSignoffNote)
+	followup := metadataStringOf(d.Metadata, metaSignoffFollowup)
+	// A resolver the user already approved will never be approved again, so the
+	// cascade would never reach this bead: settle it now, by the same rule.
+	if rdet.Status == types.StatusClosed && signoffState(rdet.Metadata) == signoffApproved {
+		if err := applySignoffState(ctx, id, signoffApproved, "resolved by "+resolver, followup, resolver); err != nil {
+			return HandleErrorRespectJSON("signoff: %s: %v", id, err)
+		}
+		also, err := cascadeSignoffApproval(ctx, rd, id, map[string]bool{id: true})
+		if err != nil {
+			return HandleErrorRespectJSON("signoff: %s approved, but approving what was handed off to it failed: %v", id, err)
+		}
+		return reportSignoff(signoffReport{ID: id, State: signoffApproved, Followup: followup, ResolvedBy: resolver, AlsoApproved: also})
+	}
+	if err := applySignoffState(ctx, id, signoffHandedOff, note, followup, resolver); err != nil {
+		return HandleErrorRespectJSON("signoff: %s: %v", id, err)
+	}
+	return reportSignoff(signoffReport{ID: id, State: signoffHandedOff, Followup: followup, ResolvedBy: resolver, Note: note})
+}
+
+// addDiscoveredFromEdge records that resolver was discovered from source (the
+// resolver depends on the source), through the same role bd dep add uses.
+func addDiscoveredFromEdge(ctx context.Context, resolver, source string) error {
+	edges := []issueops.DependencyEdge{{IssueID: resolver, DependsOnID: source, Type: types.DepDiscoveredFrom}}
+	if usesProxiedServer() {
+		return addDependencyEdgesProxied(ctx, edges, false)
+	}
+	opsCtx, err := issueOpsContext(ctx)
+	if err != nil {
+		return err
+	}
+	if err := addDependencyEdgesDirect(opsCtx, store, edges, false); err != nil {
+		return err
+	}
+	commandDidWrite.Store(true)
+	return commitPendingIfEmbedded(ctx, store, currentActor(), doltAutoCommitParams{
+		Command:  "signoff",
+		IssueIDs: []string{resolver, source},
+	})
 }
 
 func createDisputeFollowup(ctx context.Context, d *types.IssueDetails, text string) (string, error) {
@@ -533,11 +776,17 @@ func createDisputeFollowup(ctx context.Context, d *types.IssueDetails, text stri
 	if d.IssueType == types.TypeBug {
 		issueType = types.TypeBug
 	}
+	// Every agent that works the follow-up reads its description, so the rule
+	// for a different resolver goes here. The source ID is the store's: one
+	// shell word in the command, or a placeholder named escaped after it.
+	srcArg, srcNote := remedy.CommandArg(runtime.GOOS, d.ID, "<source-id>")
+	description := fmt.Sprintf("The user disputed the sign-off of %s (%s):\n\n%s\n\nThis issue now carries that sign-off: approving it approves %s. If another issue ends up resolving the dispute instead, run: bd signoff %s --hand-off <that-issue-id>%s",
+		d.ID, d.Title, text, d.ID, srcArg, srcNote)
 	result, err := lifecycle.Create(opsCtx, issueops.CreateRequest{
 		Actor: currentActor(),
 		Issue: &types.Issue{
 			Title:       "Dispute: " + d.Title,
-			Description: fmt.Sprintf("The user disputed the sign-off of %s (%s):\n\n%s", d.ID, d.Title, text),
+			Description: description,
 			Status:      types.StatusOpen,
 			Priority:    d.Priority,
 			IssueType:   issueType,
@@ -555,39 +804,66 @@ func createDisputeFollowup(ctx context.Context, d *types.IssueDetails, text stri
 	return result.Issue.ID, nil
 }
 
-func reportSignoff(id, state, followup, note string) error {
+// signoffReport is what one bd signoff action reports.
+type signoffReport struct {
+	ID         string
+	State      string
+	Followup   string
+	ResolvedBy string
+	Note       string
+	// Disputed marks the report of --dispute itself, which words its line
+	// differently from a later --hand-off.
+	Disputed bool
+	// AlsoApproved lists the issues an approval cascaded to.
+	AlsoApproved []string
+}
+
+func reportSignoff(r signoffReport) error {
 	if jsonOutput {
-		out := map[string]interface{}{"issue_id": id, "signoff": state}
-		if followup != "" {
-			out["followup"] = followup
+		out := map[string]interface{}{"issue_id": r.ID, "signoff": r.State}
+		if r.Followup != "" {
+			out["followup"] = r.Followup
 		}
-		if note != "" {
-			out["note"] = note
+		if r.ResolvedBy != "" {
+			out["resolved_by"] = r.ResolvedBy
+		}
+		if r.Note != "" {
+			out["note"] = r.Note
+		}
+		if len(r.AlsoApproved) > 0 {
+			out["also_approved"] = r.AlsoApproved
 		}
 		return outputJSON(out)
 	}
-	switch state {
-	case signoffApproved:
-		fmt.Printf("%s Signed off %s\n", ui.RenderPass("✓"), id)
-	case signoffDisputed:
-		fmt.Printf("%s Disputed %s; follow-up %s\n", ui.RenderPass("✓"), id, followup)
+	switch {
+	case r.State == signoffApproved:
+		fmt.Printf("%s Signed off %s\n", ui.RenderPass("✓"), r.ID)
+		for _, id := range r.AlsoApproved {
+			fmt.Printf("%s Signed off %s (handed off to a bead just approved)\n", ui.RenderPass("✓"), id)
+		}
+	case r.State == signoffHandedOff && r.Disputed:
+		fmt.Printf("%s Disputed %s; handed off to follow-up %s\n", ui.RenderPass("✓"), r.ID, r.ResolvedBy)
+	case r.State == signoffHandedOff:
+		fmt.Printf("%s Sign-off of %s handed off to %s\n", ui.RenderPass("✓"), r.ID, r.ResolvedBy)
 	default:
-		fmt.Printf("%s %s awaits sign-off\n", ui.RenderPass("✓"), id)
+		fmt.Printf("%s %s awaits sign-off\n", ui.RenderPass("✓"), r.ID)
 	}
 	return nil
 }
 
 type signoffView struct {
-	ID       string          `json:"id"`
-	Title    string          `json:"title"`
-	Status   string          `json:"status"`
-	Signoff  string          `json:"signoff,omitempty"`
-	At       string          `json:"signoff_at,omitempty"`
-	By       string          `json:"signoff_by,omitempty"`
-	Note     string          `json:"signoff_note,omitempty"`
-	Followup string          `json:"signoff_followup,omitempty"`
-	Author   string          `json:"summary_author,omitempty"`
-	Summary  json.RawMessage `json:"summary,omitempty"`
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Status   string `json:"status"`
+	Signoff  string `json:"signoff,omitempty"`
+	At       string `json:"signoff_at,omitempty"`
+	By       string `json:"signoff_by,omitempty"`
+	Note     string `json:"signoff_note,omitempty"`
+	Followup string `json:"signoff_followup,omitempty"`
+	// ResolvedBy is the bead that carries a handed-off sign-off now.
+	ResolvedBy string          `json:"signoff_resolved_by,omitempty"`
+	Author     string          `json:"summary_author,omitempty"`
+	Summary    json.RawMessage `json:"summary,omitempty"`
 }
 
 func showSignoff(d *types.IssueDetails) error {
@@ -602,6 +878,7 @@ func showSignoff(d *types.IssueDetails) error {
 		ID: d.ID, Title: d.Title, Status: string(d.Status),
 		Signoff: get(metaSignoff), At: get(metaSignoffAt), By: get(metaSignoffBy),
 		Note: get(metaSignoffNote), Followup: get(metaSignoffFollowup),
+		ResolvedBy: get(metaSignoffResolvedBy),
 	}
 	c, body := latestSignoffSummary(d.Comments)
 	if c != nil {
@@ -626,6 +903,9 @@ func showSignoff(d *types.IssueDetails) error {
 	if v.Followup != "" {
 		fmt.Printf("follow-up: %s\n", v.Followup)
 	}
+	if v.ResolvedBy != "" {
+		fmt.Printf("resolved by: %s\n", v.ResolvedBy)
+	}
 	if c == nil {
 		fmt.Println("No sign-off summary.")
 		return nil
@@ -638,6 +918,7 @@ func init() {
 	signoffCmd.Flags().Bool("approve", false, "Sign off the closed issue")
 	signoffCmd.Flags().String("dispute", "", "Dispute the sign-off: opens a follow-up issue carrying this text")
 	signoffCmd.Flags().Bool("request", false, "Mark a closed issue as awaiting sign-off")
+	signoffCmd.Flags().String("hand-off", "", "Hand a disputed sign-off to the issue that resolves it (state handed_off, signoff_resolved_by)")
 	signoffCmd.Flags().String("note", "", "With --approve: a note recorded as signoff_note")
 	signoffCmd.ValidArgsFunction = issueIDCompletion
 	rootCmd.AddCommand(signoffCmd)
