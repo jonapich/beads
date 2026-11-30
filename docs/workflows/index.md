@@ -38,6 +38,8 @@ The three phases, in the chemistry metaphor the CLI uses:
   closing a bead; you approve or dispute each one afterwards.
 - [Approval](/workflows/approval) — new beads start pending until you approve
   them; agents can't claim them and `bd ready` skips them.
+- [Glossary](/workflows/glossary) — project terms with Markdown definitions,
+  kept in the tracker and read with `bd glossary list --json`.
 - [Wisps](/workflows/wisps) — ephemeral molecules for transient operational
   work that shouldn't clutter history.
 - [TODO Command](/workflows/todo) — `bd todo`, the lightweight interface for

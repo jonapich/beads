@@ -259,6 +259,7 @@
           "workflows/gates",
           "workflows/signoff",
           "workflows/approval",
+          "workflows/glossary",
           "workflows/wisps",
           "workflows/todo"
         ]
@@ -386,6 +387,7 @@
               "cli-reference/gc",
               "cli-reference/github",
               "cli-reference/gitlab",
+              "cli-reference/glossary",
               "cli-reference/graph",
               "cli-reference/heartbeat",
               "cli-reference/history",

@@ -17,3 +17,16 @@ func TestMemoryConfigKeyPrefix(t *testing.T) {
 			MemoryConfigKeyPrefix, Prefix, MemoryPrefix)
 	}
 }
+
+// TestGlossaryConfigKeyPrefix pins the config-table prefix of glossary terms.
+// bv reads the glossary through `bd glossary list`, and Dolt sync carries the
+// rows by key, so renaming the prefix would orphan every term already stored.
+func TestGlossaryConfigKeyPrefix(t *testing.T) {
+	if got, want := GlossaryConfigKeyPrefix, "kv.glossary."; got != want {
+		t.Fatalf("GlossaryConfigKeyPrefix = %q, want %q (renaming it orphans stored terms)", got, want)
+	}
+	if GlossaryConfigKeyPrefix != Prefix+GlossaryPrefix {
+		t.Fatalf("GlossaryConfigKeyPrefix %q must equal Prefix %q + GlossaryPrefix %q",
+			GlossaryConfigKeyPrefix, Prefix, GlossaryPrefix)
+	}
+}

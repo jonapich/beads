@@ -7,7 +7,7 @@ description: Generated reference for every bd command
 
 Generated from `bd help --docs-root`.
 
-This reference covers all 122 live top-level `bd` commands. Regenerate it with:
+This reference covers all 123 live top-level `bd` commands. Regenerate it with:
 
 ```bash
 ./scripts/generate-cli-docs.sh
@@ -82,6 +82,7 @@ These flags apply to all commands:
 - [`bd gc`](/cli-reference/gc)
 - [`bd github`](/cli-reference/github)
 - [`bd gitlab`](/cli-reference/gitlab)
+- [`bd glossary`](/cli-reference/glossary)
 - [`bd graph`](/cli-reference/graph)
 - [`bd heartbeat`](/cli-reference/heartbeat)
 - [`bd history`](/cli-reference/history)

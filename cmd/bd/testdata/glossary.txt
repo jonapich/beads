@@ -1,0 +1,83 @@
+# Test bd glossary command. Every bd call is a fresh process, so a read that
+# sees an earlier write also proves the write was committed.
+
+bd init --prefix test
+
+# Empty glossary
+bd glossary list
+stdout 'No glossary terms'
+bd glossary list --json
+stdout '^\[\]$'
+
+# Set and get
+bd glossary set Lifeline 'The lease that keeps a claim alive'
+stdout 'Set glossary term "Lifeline"'
+bd glossary get Lifeline
+stdout 'The lease that keeps a claim alive'
+
+# get is case-insensitive
+bd glossary get lifeLINE
+stdout 'The lease that keeps a claim alive'
+
+# A missing term exits 1 and says so on stderr
+! bd glossary get nothing
+stderr 'nothing \(not in glossary\)'
+! bd glossary get nothing --json
+stdout '"found": false'
+
+# A set with different case renames: one entry remains, with the new spelling
+bd glossary set lifeline 'Keeps a claim alive'
+bd glossary list --json
+stdout '"term": "lifeline"'
+stdout 'Keeps a claim alive'
+! stdout '"term": "Lifeline"'
+bd glossary get Lifeline
+stdout 'Keeps a claim alive'
+
+# Terms are normalised: trimmed, inner whitespace collapsed
+bd glossary set '  Unit    of work ' 'One transaction'
+stdout 'Set glossary term "Unit of work"'
+
+# A multi-line definition comes from stdin when the definition is "-"
+exec sh -c 'printf "First line\n\nSecond paragraph" | bd glossary set ADR -'
+stdout 'Set glossary term "ADR"'
+bd glossary get ADR
+stdout 'First line'
+stdout 'Second paragraph'
+
+# list: sorted ignoring case, first line only in the human output
+bd glossary list
+stdout 'ADR — First line'
+! stdout 'Second paragraph'
+stdout 'lifeline — Keeps a claim alive'
+stdout 'Unit of work — One transaction'
+
+# list --json: a sorted array of {term, definition}
+bd glossary list --json
+stdout '"term": "ADR"'
+stdout '"definition": "One transaction"'
+
+# Validation
+! bd glossary set '' 'x'
+stderr 'invalid term'
+! bd glossary set '+++' 'x'
+stderr 'letter or digit'
+! bd glossary set Foo '   '
+stderr 'definition cannot be empty'
+! bd glossary set 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' 'x'
+stderr 'limit is 64'
+
+# Remove (case-insensitive); removing again fails
+bd glossary remove LIFELINE
+stdout 'Removed glossary term "lifeline"'
+! bd glossary get lifeline
+! bd glossary remove lifeline
+stderr 'no glossary term "lifeline"'
+bd glossary rm ADR
+bd glossary list
+! stdout 'ADR'
+stdout 'Unit of work'
+
+# The glossary namespace belongs to bd glossary
+! bd kv set glossary.x 1
+stderr 'bd glossary'

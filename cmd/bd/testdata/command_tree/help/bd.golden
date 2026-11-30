@@ -78,6 +78,7 @@ Setup & Configuration:
   context           Show effective backend identity and repository context
   dolt              Configure Dolt database settings
   forget            Remove a persistent memory
+  glossary          Project glossary commands
   hooks             Manage git hooks for beads integration
   human             Show essential commands for human users
   info              Show database information

@@ -26,4 +26,14 @@ const (
 	// conflicted key carries this prefix; cmd/bd reserves it so generic
 	// `bd kv set` keys cannot collide with the `bd remember` namespace.
 	MemoryConfigKeyPrefix = Prefix + MemoryPrefix
+
+	// GlossaryPrefix namespaces project glossary terms within Prefix.
+	GlossaryPrefix = "glossary."
+
+	// GlossaryConfigKeyPrefix is the full config-table key prefix for glossary
+	// terms (Prefix + GlossaryPrefix == "kv.glossary."). Each term is one row,
+	// kv.glossary.<term as entered>, whose value is the Markdown definition.
+	// cmd/bd reserves it so generic `bd kv set` keys cannot collide with the
+	// `bd glossary` namespace.
+	GlossaryConfigKeyPrefix = Prefix + GlossaryPrefix
 )

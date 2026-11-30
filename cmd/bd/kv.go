@@ -40,6 +40,12 @@ func validateKVKey(key string) error {
 	if strings.HasPrefix(key, kvkeys.MemoryPrefix) {
 		return fmt.Errorf("key cannot start with %q (reserved for persistent memories; use 'bd remember' / 'bd forget')", kvkeys.MemoryPrefix)
 	}
+	// Reserve the glossary namespace: a glossary.* key would store to
+	// kv.glossary.*, which `bd glossary list` reads as a term, bypassing the
+	// term validation and case-insensitive uniqueness `bd glossary` owns.
+	if strings.HasPrefix(key, kvkeys.GlossaryPrefix) {
+		return fmt.Errorf("key cannot start with %q (reserved for the glossary; use 'bd glossary')", kvkeys.GlossaryPrefix)
+	}
 	// Prevent keys that look like internal config
 	if strings.HasPrefix(key, "sync.") || strings.HasPrefix(key, "conflict.") ||
 		strings.HasPrefix(key, "federation.") || strings.HasPrefix(key, "jira.") ||
