@@ -4,6 +4,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -125,5 +127,30 @@ func TestProxiedServerAgentSurface(t *testing.T) {
 	}
 	if got := ok("show", issue.ID, "--field", "status"); got != "closed\n" {
 		t.Errorf("disputed issue status = %q", got)
+	}
+
+	// The follow-up carries the dispute, so bd close refuses it without a
+	// sign-off of its own on this route too; --signoff-file closes it pending.
+	if stdout, stderr, err := bdProxiedRunBuffers(t, bd, p.dir, "close", disputed.Followup); err == nil || !strings.Contains(stdout+stderr, "carries the disputed sign-off of "+issue.ID) {
+		t.Errorf("plain close of the follow-up: err %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+	}
+	summary := filepath.Join(t.TempDir(), "summary.json")
+	if err := os.WriteFile(summary, []byte(`{"what_changed":"x","calls_made":["y"],"removed_or_renamed":[],"where_to_see":"z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ok("close", disputed.Followup, "--signoff-file", summary)
+	if got := ok("show", disputed.Followup, "--field", "metadata.signoff"); got != "pending\n" {
+		t.Errorf("follow-up signoff after close = %q", got)
+	}
+
+	// --hand-off re-points the sign-off, and running it again changes nothing.
+	resolver := bdProxiedCreate(t, bd, p.dir, "Other resolver")
+	ok("signoff", issue.ID, "--hand-off", resolver.ID)
+	ok("signoff", issue.ID, "--hand-off", resolver.ID)
+	if got := ok("show", issue.ID, "--field", "metadata.signoff_resolved_by"); got != resolver.ID+"\n" {
+		t.Errorf("signoff_resolved_by after hand-off = %q, want %q", got, resolver.ID)
+	}
+	if n := strings.Count(ok("comments", issue.ID), "Sign-off handed off to "+resolver.ID); n != 1 {
+		t.Errorf("hand-off run twice left %d comments, want 1", n)
 	}
 }

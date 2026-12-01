@@ -695,14 +695,31 @@ func runSignoffHandOff(ctx context.Context, rd issueops.Reader, d *types.IssueDe
 	if err != nil {
 		return HandleErrorRespectJSON("hand-off target %s: %v", resolver, err)
 	}
-	// A hand-off back along its own chain would never settle.
-	next := metadataStringOf(rdet.Metadata, metaSignoffResolvedBy)
+	// Naming the bead it already rides on changes nothing: report and stop, so
+	// a second run posts no duplicate comment.
+	if cur == signoffHandedOff && metadataStringOf(d.Metadata, metaSignoffResolvedBy) == resolver {
+		return reportSignoff(signoffReport{ID: id, State: signoffHandedOff, Followup: metadataStringOf(d.Metadata, metaSignoffFollowup), ResolvedBy: resolver, Note: metadataStringOf(d.Metadata, metaSignoffNote)})
+	}
+	// A resolver still awaiting the user's approval can be rejected, which closes
+	// it with no sign-off to carry; bd close would then refuse that close for the
+	// source it carries. Name a bead the user already approved, or approve it first.
+	if approvalState(rdet.Metadata) == approvalPending {
+		idArg, idNote := remedy.CommandArg(runtime.GOOS, resolver, "<issue-id>")
+		return HandleErrorRespectJSON("hand-off target %s is still awaiting your approval; rejecting it would leave %s's sign-off with nothing to close it: approve it first (bd approval %s --approve) or name another issue%s", resolver, id, idArg, idNote)
+	}
+	// A hand-off back along its own chain would never settle. Only a bead still
+	// handed_off carries a pointer that matters: an approved one keeps its
+	// signoff_resolved_by as a record, which must not read as a loop.
+	next := ""
+	if signoffState(rdet.Metadata) == signoffHandedOff {
+		next = metadataStringOf(rdet.Metadata, metaSignoffResolvedBy)
+	}
 	for hops := 0; next != "" && hops < 64; hops++ {
 		if next == id {
 			return HandleErrorRespectJSON("%s is already handed off to %s; handing %s off to it would loop", resolver, id, id)
 		}
 		nd, err := rd.Get(ctx, issueops.GetRequest{ID: next})
-		if err != nil {
+		if err != nil || signoffState(nd.Metadata) != signoffHandedOff {
 			break
 		}
 		next = metadataStringOf(nd.Metadata, metaSignoffResolvedBy)

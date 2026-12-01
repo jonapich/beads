@@ -384,6 +384,10 @@ func TestEmbeddedSignoffHandOff(t *testing.T) {
 	if got := meta(legacy, "signoff"); got != "handed_off" || meta(legacy, "signoff_resolved_by") != resolver {
 		t.Errorf("after hand-off: %q -> %q", got, meta(legacy, "signoff_resolved_by"))
 	}
+	// The second run is a no-op: one comment, not two.
+	if n := strings.Count(ok("comments", legacy), "Sign-off handed off to "+resolver); n != 1 {
+		t.Errorf("hand-off run twice left %d comments, want 1", n)
+	}
 	deps := ok("dep", "list", resolver, "--json")
 	if !strings.Contains(deps, legacy) || strings.Count(deps, "discovered-from") != 1 {
 		t.Errorf("resolver deps should hold one discovered-from edge to %s: %s", legacy, deps)
@@ -424,4 +428,57 @@ func TestEmbeddedSignoffHandOff(t *testing.T) {
 	if left := listIDs("disputed"); has(left, late) {
 		t.Errorf("settled bead still listed as disputed: %v", left)
 	}
+
+	// A cascade-approved bead keeps its signoff_resolved_by as a record. That
+	// stale pointer is not a hand-off chain: p points back at src, yet src can
+	// be handed off to p (which settles it, p being approved).
+	src := closeWithSignoff("Source of a stale pointer")
+	p := bdCreate(t, bd, dir, "Resolver with a record", "--type", "task").ID
+	ok("close", p)
+	ok("update", p, "--set-metadata", "signoff=disputed")
+	ok("signoff", p, "--hand-off", src)
+	ok("signoff", src, "--approve")
+	if meta(p, "signoff") != "approved" || meta(p, "signoff_resolved_by") != src {
+		t.Fatalf("setup: p = %q -> %q", meta(p, "signoff"), meta(p, "signoff_resolved_by"))
+	}
+	ok("update", src, "--set-metadata", "signoff=disputed")
+	if out, errOut, err := run("signoff", src, "--hand-off", p); err != nil {
+		t.Errorf("hand-off along a stale pointer refused as a loop: %v\n%s%s", err, out, errOut)
+	} else if got := meta(src, "signoff"); got != "approved" {
+		t.Errorf("src after hand-off to the approved p = %q", got)
+	}
+	// A real loop is still refused: b rides on a, so a cannot ride on b.
+	a1 := bdCreate(t, bd, dir, "Loop a", "--type", "task").ID
+	b1 := bdCreate(t, bd, dir, "Loop b", "--type", "task").ID
+	for _, id := range []string{a1, b1} {
+		ok("close", id)
+		ok("update", id, "--set-metadata", "signoff=disputed")
+	}
+	ok("signoff", b1, "--hand-off", a1)
+	if out := fails("signoff", a1, "--hand-off", b1); !strings.Contains(out, "would loop") {
+		t.Errorf("a real loop: %s", out)
+	}
+
+	// With approval.required, a resolver still awaiting approval is refused: a
+	// rejection in bv would close it, and bd close refuses that for a bead that
+	// carries a sign-off. Once it is approved the hand-off goes through.
+	waiting := closeWithSignoff("Source for an unapproved resolver")
+	ok("update", waiting, "--set-metadata", "signoff=disputed")
+	ok("config", "set", "approval.required", "true")
+	unapproved := bdCreate(t, bd, dir, "Awaiting approval", "--type", "task").ID
+	if got := meta(unapproved, "approval"); got != "pending" {
+		t.Fatalf("precondition: approval = %q, want pending", got)
+	}
+	if out := fails("signoff", waiting, "--hand-off", unapproved); !strings.Contains(out, "awaiting your approval") || !strings.Contains(out, unapproved) {
+		t.Errorf("hand-off to an unapproved resolver: %s", out)
+	}
+	if got := meta(waiting, "signoff"); got != "disputed" {
+		t.Errorf("refused hand-off changed the source to %q", got)
+	}
+	ok("approval", unapproved, "--approve")
+	ok("signoff", waiting, "--hand-off", unapproved)
+	if got := meta(waiting, "signoff"); got != "handed_off" || meta(waiting, "signoff_resolved_by") != unapproved {
+		t.Errorf("hand-off after approval: %q -> %q", got, meta(waiting, "signoff_resolved_by"))
+	}
+	ok("config", "set", "approval.required", "false")
 }

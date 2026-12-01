@@ -78,7 +78,11 @@ bd signoff bd-a1b2 --hand-off bd-c3d4
 That works on a closed bead whose sign-off is `disputed` or already
 `handed_off` (to re-point it), and refuses any other state, so an agent can't
 settle a sign-off you never reviewed. It adds the `discovered-from` link from
-`bd-c3d4` when there is none, comments on `bd-a1b2`, and is safe to run twice.
+`bd-c3d4` when there is none, comments on `bd-a1b2`, and is safe to run twice:
+naming the bead it already rides on changes nothing and posts no second
+comment. With `approval.required` on, it refuses a `bd-c3d4` that still awaits
+your approval, because rejecting that bead would close it with no sign-off to
+carry; approve it first (`bd approval bd-c3d4 --approve`) or name another bead.
 If `bd-c3d4` is already approved, `bd-a1b2` is approved at once, since nothing
 would approve `bd-c3d4` again. `bd prime` flags closed beads still `disputed`
 (older data, or a client that wrote the dispute by hand) and tells the agent
@@ -95,9 +99,9 @@ many beads wait for sign-off.
 |---|---|
 | `signoff` | `pending`, `approved`, `disputed`, `handed_off` or `waived` |
 | `signoff_at`, `signoff_by` | when and by whom the state was last set |
-| `signoff_note` | the dispute text or the waiver reason |
+| `signoff_note` | the dispute text or the waiver reason; `resolved by <id>` on a bead approved through its resolver (a cascade, or a `--hand-off` to an approved bead) |
 | `signoff_followup` | the dispute's follow-up bead |
-| `signoff_resolved_by` | the bead that carries a `handed_off` sign-off now: the follow-up at dispute time, or what `--hand-off` named |
+| `signoff_resolved_by` | the bead that carries a `handed_off` sign-off now: the follow-up at dispute time, or what `--hand-off` named. A bead approved through its resolver keeps it as a record of what resolved it; a direct `--approve` clears it |
 
 The `needs-signoff` label is added while a bead is pending and removed when
 it is decided, so label-based views see the same set.
