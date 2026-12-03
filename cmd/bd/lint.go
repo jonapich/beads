@@ -41,6 +41,10 @@ to the built-ins above (built-in requirements are never relaxed):
 
   bd config set lint.sections.epic "Standards scorecard, Cost"
 
+A question bead (one carrying a choices.labels label, by default
+needs-decision) must also declare how it is answered: --choice (two or more)
+or --free-text. lint reports one that does not, whatever choices.on-missing says.
+
 Examples:
   bd lint                    # Lint all open issues
   bd lint bd-abc             # Lint specific issue
@@ -133,19 +137,19 @@ func runLint(issues []*types.Issue) error {
 	totalWarnings := 0
 
 	for _, issue := range issues {
-		err := validation.LintIssue(issue)
-		if err == nil {
-			continue
+		var missing []string
+		if templateErr, ok := validation.LintIssue(issue).(*validation.TemplateError); ok {
+			for _, m := range templateErr.Missing {
+				missing = append(missing, m.Heading)
+			}
 		}
-
-		templateErr, ok := err.(*validation.TemplateError)
-		if !ok {
-			continue
+		// A question must declare how it is answered, whatever
+		// choices.on-missing says: lint always reports it.
+		if choicesMissing(issue.Labels, issue.Metadata) {
+			missing = append(missing, lintChoicesHeading)
 		}
-
-		missing := make([]string, len(templateErr.Missing))
-		for i, m := range templateErr.Missing {
-			missing[i] = m.Heading
+		if len(missing) == 0 {
+			continue
 		}
 
 		result := LintResult{

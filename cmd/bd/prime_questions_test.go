@@ -45,6 +45,24 @@ func TestPrimeTeachesQuestionConventions(t *testing.T) {
 	}
 }
 
+// TestPrimeTeachesChoiceFlags pins that bd prime teaches --choice and
+// --free-text instead of an options-in-prose format.
+func TestPrimeTeachesChoiceFlags(t *testing.T) {
+	initConfigForTest(t)
+	out := primeCLIOutput(t)
+	for _, want := range []string{
+		"Give a question its answers as flags, not prose",
+		"--choice \"Keep the mask\" --choice \"Drop it\" --recommended a",
+		"A question answered in prose takes `--free-text`",
+		"`bd update <id> --choice ...` replaces the choices; `--clear-choices` drops them",
+		"choices.on-missing: error",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("prime output lacks %q", want)
+		}
+	}
+}
+
 // TestPrimeQuestionConventionsFollowConfig pins that the labels and link kinds
 // come from config, not from the defaults.
 func TestPrimeQuestionConventionsFollowConfig(t *testing.T) {

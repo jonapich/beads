@@ -23,6 +23,7 @@ changes below.
 | Embedded Dolt collects garbage automatically, and `bd dolt push` skips a push with nothing to send | [Configuration](/reference/configuration#automatic-garbage-collection) |
 | `bd prime`'s default briefing stays under the hook output limit | [IDE setup](/getting-started/ide-setup) |
 | `bd show --field` / `--section` / `--context`, stages, typed links, kinded comments, the awaiting-user inbox (`needs-decision`, `needs-spec`, `needs-design`, `needs-playtest`, with `bd update --wait-on` for questions whose artifact does not exist yet), and stale-claim listing | [Agent Working Memory](/multi-agent/agent-memory) |
+| Structured answers for question beads: `bd create` / `bd update` `--choice`, `--recommended`, `--free-text`, `--clear-choices`, the `choices.labels` and `choices.on-missing` config keys, and a `bd lint` check | [Agent Working Memory](/multi-agent/agent-memory#answers-choices-or-free-text) |
 | Post-close sign-off: `bd close --signoff-file`, `bd signoff`, `bd list --signoff` | [Sign-off](/workflows/signoff) |
 | Approval gate on new beads: `approval.required`, `bd approval`, `bd create --approved`, `bd list --approval` | [Approval](/workflows/approval) |
 | Project glossary: `bd glossary set` / `get` / `list` / `remove`, terms stored as `kv.glossary.*` config rows that sync with Dolt; `bd kv set glossary.*` is refused | [Glossary](/workflows/glossary) |

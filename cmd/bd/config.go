@@ -1467,6 +1467,7 @@ var recognizedConfigKeys = map[string]bool{
 	cfgAwaitingUserLabels: true, cfgReadyExcludeLabels: true,
 	cfgSignoffTypes: true, cfgSignoffLabels: true,
 	cfgApprovalRequired: true,
+	cfgChoicesLabels:    true, cfgChoicesOnMissing: true,
 }
 
 func isRecognizedConfigKey(key string) bool {

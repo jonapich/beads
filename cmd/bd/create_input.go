@@ -294,6 +294,12 @@ func gatherCreateInput(cmd *cobra.Command, args []string) (createInput, error) {
 		if err != nil {
 			return in, HandleError("%v", err)
 		}
+		// --choice / --free-text, and the choices.on-missing check, as on the
+		// direct route. The --file and --graph batches refuse the flags.
+		in.metadata, err = applyChoicesOnCreate(cmd, in.explicitID, in.labels, in.metadata)
+		if err != nil {
+			return in, HandleError("%v", err)
+		}
 	}
 
 	if cmd.Flags().Changed("estimate") {
@@ -330,6 +336,7 @@ var singleIssueOnlyFlags = []string{
 	"event-category", "event-actor", "event-target", "event-payload",
 	"due", "defer",
 	"metadata", "estimate", "wisp-type",
+	"choice", "recommended", "free-text",
 }
 
 func rejectSingleIssueFlagsForMarkdown(cmd *cobra.Command) error {

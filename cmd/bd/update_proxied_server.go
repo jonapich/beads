@@ -229,6 +229,12 @@ func proxiedUpdateTarget(ctx context.Context, id string, in *updateInput) (*type
 			return nil, &updateIDFailure{ID: id, Error: refusal.Error()}, nil
 		}
 	}
+	// A question that declares no answers (choices.on-missing: error) is refused
+	// the same way, when this command touches its labels or choices.
+	if cerr := checkChoicesOnUpdate(id, details.Labels, current.Metadata, in.addLabels, in.removeLabels, in.setLabels, in.choices); cerr != nil {
+		fmt.Fprintf(os.Stderr, "Error updating %s: %s\n", id, remedy.PrintedMessage(cerr))
+		return nil, &updateIDFailure{ID: id, Error: cerr.Error()}, nil
+	}
 	// The template guard is the role's, enforced inside the mutation;
 	// proxiedUpdateFailure prints its refusal as this route always did.
 	// bd-98s5c: an unguarded assignee update must not silently overwrite
@@ -354,7 +360,8 @@ func proxiedUpdatePatch(in *updateInput, before *types.Issue) (issueops.IssuePat
 		if err != nil {
 			return issueops.IssuePatch{}, err
 		}
-		patch.Metadata.Set = set
+		// buildUpdatePatch may already hold the raw (choice) edits of the field map.
+		mergeMetadataSet(&patch.Metadata.Set, set)
 	}
 	if len(in.unsetMetadata) > 0 {
 		patch.Metadata.Unset = in.unsetMetadata

@@ -19,6 +19,8 @@ package main
 //	wait_note           short free text saying what exactly; unset when not given
 //	wait_at             RFC3339 UTC time bd update --wait-on set the wait
 //	wait_by             actor that set the wait
+//	choices             [{"key","text","recommended"}], 2 to 8 answers a question offers
+//	free_text           true when the question is answered in prose (see choices.go)
 //
 // The four wait keys are set together by bd update --wait-on and dropped
 // together by bd update --clear-wait, or by bd link add of the same kind. A

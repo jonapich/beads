@@ -1452,6 +1452,7 @@ bd create
   flag --assignee -a type=string default="" usage="Assignee"
   flag --body type=string default="" hidden annotations={cobra_annotation_mutually_exclusive=["stdin body"]} usage="Alias for --description (GitHub CLI convention)"
   flag --body-file type=string default="" annotations={cobra_annotation_mutually_exclusive=["stdin body-file"]} usage="Read description from file (use - for stdin)"
+  flag --choice type=stringArray default="[]" usage="Offer an answer to a question bead (repeatable, 2-8; stored as metadata choices; bv shows one button each)"
   flag --context type=string default="" usage="Additional context for the issue"
   flag --defer type=string default="" usage="Defer until date (issue hidden from bd ready until then). Same formats as --due"
   flag --deps type=stringSlice default="[]" usage="Dependencies as 'type:id' or bare 'id'. Bare 'id', 'depends-on:id', and 'blocked-by:id' all make THIS issue depend on id; 'blocks:id' reverses direction (id depends on this issue). E.g. 'blocked-by:bd-20,discovered-from:bd-15'"
@@ -1470,6 +1471,7 @@ bd create
   flag --external-ref type=string default="" usage="External reference (e.g., 'gh-9', 'jira-ABC', Linear URL)"
   flag --file -f type=string default="" usage="Create one issue per ## heading (### fields attach to that issue); for title plus description-from-file, use --body-file"
   flag --force type=bool default="false" usage="Force creation even if prefix doesn't match database prefix"
+  flag --free-text type=bool default="false" usage="Say the question is answered in prose, not by picking a choice (stored as metadata free_text); cannot combine with --choice"
   flag --graph type=string default="" usage="Create a graph of issues with dependencies from JSON plan file"
   flag --id type=string default="" usage="Explicit issue ID (e.g., 'bd-42' for partitioning)"
   flag --label type=stringSlice default="[]" hidden usage="Alias for --labels"
@@ -1482,6 +1484,7 @@ bd create
   flag --notes type=string default="" usage="Notes"
   flag --parent type=string default="" usage="Parent issue ID for hierarchical child (e.g., 'bd-a3f8e9')"
   flag --priority -p type=string default="2" usage="Priority (0-4 or P0-P4, 0=highest)"
+  flag --recommended type=string default="" usage="Mark one --choice as the recommended default: its letter (a-h, in --choice order) or 1-based number; needs --choice in the same command"
   flag --repo type=string default="" usage="Target repository for issue (overrides auto-routing)"
   flag --silent type=bool default="false" usage="Output only the issue ID (for scripting)"
   flag --skills type=string default="" usage="Required skills for this issue"
@@ -4569,6 +4572,10 @@ bd lint
     |
     |   bd config set lint.sections.epic "Standards scorecard, Cost"
     |
+    | A question bead (one carrying a choices.labels label, by default
+    | needs-decision) must also declare how it is answered: --choice (two or more)
+    | or --free-text. lint reports one that does not, whatever choices.on-missing says.
+    |
     | Examples:
     |   bd lint                    # Lint all open issues
     |   bd lint bd-abc             # Lint specific issue
@@ -7508,7 +7515,9 @@ bd update
   flag --await-id type=string default="" usage="Set gate await_id (e.g., GitHub run ID for gh:run gates)"
   flag --body type=string default="" hidden annotations={cobra_annotation_mutually_exclusive=["stdin body"]} usage="Alias for --description (GitHub CLI convention)"
   flag --body-file type=string default="" annotations={cobra_annotation_mutually_exclusive=["stdin body-file"]} usage="Read description from file (use - for stdin)"
+  flag --choice type=stringArray default="[]" usage="Offer an answer to a question bead (repeatable, 2-8; stored as metadata choices; bv shows one button each)"
   flag --claim type=bool default="false" usage="Atomically claim the issue (sets assignee to you, status to in_progress; idempotent if already claimed by you; issues assigned to a pool alias listed in the claim.pools config are claimable too)"
+  flag --clear-choices type=bool default="false" usage="Remove the choices or the free-text mark (unsets metadata choices and free_text); cannot combine with --choice, --recommended or --free-text"
   flag --clear-notes type=bool default="false" annotations={cobra_annotation_mutually_exclusive=["clear-notes notes" "clear-notes append-notes"]} usage="Clear the notes field (--notes \"\" is refused: an empty value is usually a dead command substitution)"
   flag --clear-wait type=bool default="false" usage="Remove the wait: unsets metadata wait, wait_note, wait_at and wait_by; cannot combine with --wait-on or --wait-note"
   flag --defer type=string default="" usage="Defer until date (empty to clear). Issue hidden from bd ready until then, then auto-wakes to open"
@@ -7521,6 +7530,7 @@ bd update
   flag --estimate -e type=int default="0" usage="Time estimate in minutes (e.g., 60 for 1 hour)"
   flag --external-ref type=string default="" usage="External reference (e.g., 'gh-9', 'jira-ABC', Linear URL)"
   flag --force type=bool default="false" usage="Override refusals: let -a/--assignee overwrite another actor's live in_progress claim (use only for abandoned claims — crashed agent, expired lease; prefer bd reclaim), let -s/--status move the issue into closed (or a configured done status) despite open children or a live blocker (same as bd close --force), and let --notes overwrite existing non-empty notes (use --append-notes to preserve history instead)"
+  flag --free-text type=bool default="false" usage="Say the question is answered in prose, not by picking a choice (stored as metadata free_text); cannot combine with --choice"
   flag --history type=bool default="false" usage="Clear no-history flag (re-enable Dolt commit history)"
   flag --if-assignee type=string default="" usage="Apply the update only if the current assignee equals this value (--if-assignee '' requires unassigned); a mismatch writes nothing and exits 13 (vs 1 for other failures). Requires a field update; cannot combine with --claim"
   flag --if-revision type=string default="" usage="Apply the write only if the issue's current revision equals this value (the decimal int64 from `bd show --json`'s \"revision\" field). One id only: refused before any write when combined with more than one issue id. A mismatch writes nothing and exits 13 (vs 1 for other failures). Composes with --if-assignee/--if-status: all guards present must hold."
@@ -7532,6 +7542,7 @@ bd update
   flag --parent type=string default="" usage="New parent issue ID (reparents the issue, use empty string to remove parent)"
   flag --persistent type=bool default="false" usage="Mark issue as persistent (promote wisp to regular issue)"
   flag --priority -p type=string default="" usage="Priority (0-4 or P0-P4, 0=highest)"
+  flag --recommended type=string default="" usage="Mark one --choice as the recommended default: its letter (a-h, in --choice order) or 1-based number; needs --choice in the same command"
   flag --remove-label type=stringSlice default="[]" usage="Remove labels (repeatable)"
   flag --session type=string default="" usage="Claude Code session ID for status=closed, and recorded as metadata claim.session/claim.at with --claim (or set CLAUDE_SESSION_ID env var)"
   flag --set-labels type=stringSlice default="[]" usage="Set labels, replacing all existing (repeatable)"

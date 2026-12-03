@@ -132,6 +132,8 @@ Any key whose name contains `api_key`, `api-key`, `secret`, `token`, or `passwor
 | `stage.values` | — | — | (any) | Comma list of stage names `bd update --stage` accepts; unset accepts any `[a-z][a-z0-9_]*` name (see [Agent working memory](/multi-agent/agent-memory#stages)) |
 | `link.kinds` | — | — | `mock,artifact,capture,build,commit,doc` | Comma list of link kinds `bd link add` and `bd update --wait-on` accept |
 | `awaiting_user.labels` | — | — | `needs-decision,needs-spec,needs-design,needs-playtest` | Labels that put an open issue in `bd list --awaiting-user` (see [Questions waiting on an artifact](/multi-agent/agent-memory#questions-waiting-on-an-artifact)) |
+| `choices.labels` | — | — | `needs-decision` | Labels whose beads must declare how they are answered, with `--choice` or `--free-text` (see [Answers: choices or free text](/multi-agent/agent-memory#answers-choices-or-free-text)) |
+| `choices.on-missing` | — | — | `warn` | What `bd create` and `bd update` do with a `choices.labels` bead that declares neither: `warn`, `error` (refuse it) or `none`. `bd lint` reports it whatever this says |
 | `ready.exclude_labels` | — | — | (none) | Labels `bd ready` always excludes, on top of `--exclude-label` |
 | `signoff.types` | — | — | (none) | Issue types whose `bd close` requires a sign-off summary (see [Sign-off](/workflows/signoff)) |
 | `signoff.labels` | — | — | (none) | Labels whose `bd close` requires a sign-off summary |

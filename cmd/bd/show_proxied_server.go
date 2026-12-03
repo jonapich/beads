@@ -564,6 +564,7 @@ func proxiedRenderIssue(ctx context.Context, uw uow.UnitOfWork, issue *types.Iss
 		fmt.Print(formatSignoffBlock(issue, cs))
 	}
 	fmt.Print(formatApprovalBlock(issue))
+	fmt.Print(formatChoicesBlock(issue))
 
 	if issue.Description != "" {
 		fmt.Printf("\n%s\n%s\n", ui.RenderBold("DESCRIPTION"), uimd.RenderMarkdown(issue.Description))

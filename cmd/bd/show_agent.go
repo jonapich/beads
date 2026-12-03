@@ -382,6 +382,8 @@ type contextBundle struct {
 	Signoff        string              `json:"signoff,omitempty"`
 	SignoffSummary string              `json:"signoff_summary,omitempty"`
 	Approval       string              `json:"approval,omitempty"`
+	Choices        []issueChoice       `json:"choices,omitempty"`
+	FreeText       bool                `json:"free_text,omitempty"`
 	Wait           *contextWait        `json:"wait,omitempty"`
 	Parent         *contextParent      `json:"parent,omitempty"`
 	Description    string              `json:"description,omitempty"`
@@ -440,6 +442,10 @@ func buildContextBundle(ctx context.Context, rd issueops.Reader, d *types.IssueD
 	if kind, note, at, by := issueWait(is.Metadata); kind != "" {
 		b.Wait = &contextWait{Kind: kind, Note: note, At: at, By: by}
 	}
+	b.Choices, b.FreeText = issueChoices(is.Metadata)
+	if len(b.Choices) > 0 {
+		b.FreeText = false // valid choices win over free_text, as bv reads them
+	}
 	if is.Status == types.StatusClosed {
 		if c, body := latestSignoffSummary(d.Comments); c != nil {
 			b.SignoffSummary = renderSignoffSummary(body)
@@ -484,7 +490,7 @@ func buildContextBundle(ctx context.Context, rd issueops.Reader, d *types.IssueD
 	meta := metadataMap(is.Metadata)
 	keys := make([]string, 0, len(meta))
 	for k := range meta {
-		if k == metaStage || k == metaStageChangedAt || strings.HasPrefix(k, metaLinkPrefix) || containsString(waitMetadataKeys, k) {
+		if k == metaStage || k == metaStageChangedAt || strings.HasPrefix(k, metaLinkPrefix) || containsString(waitMetadataKeys, k) || k == metaChoices || k == metaFreeText {
 			continue
 		}
 		keys = append(keys, k)
@@ -709,6 +715,14 @@ func renderContextText(b *contextBundle) string {
 	}
 	if b.Approval != "" {
 		fmt.Fprintf(&sb, "\n## approval: %s\n", b.Approval)
+	}
+	if len(b.Choices) > 0 {
+		sb.WriteString("\n## choices\n")
+		for _, c := range b.Choices {
+			fmt.Fprintf(&sb, "- (%s) %s%s\n", c.Key, c.Text, choiceRecommendedSuffix(c))
+		}
+	} else if b.FreeText {
+		sb.WriteString("\n## answer: free text\n")
 	}
 	if b.Signoff != "" || b.SignoffSummary != "" {
 		state := b.Signoff

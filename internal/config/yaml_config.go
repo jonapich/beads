@@ -132,6 +132,10 @@ var YamlOnlyKeys = map[string]bool{
 	"signoff.labels": true,
 	// Whether new beads start pending the user's approval (bool, per project).
 	"approval.required": true,
+	// Question beads declare their answers (--choice / --free-text): the labels
+	// that must, and what a question that does not draws (warn | error | none).
+	"choices.labels":     true,
+	"choices.on-missing": true,
 
 	// Backup settings (must be in yaml so GetValueSource can detect overrides)
 	"backup.enabled":            true,

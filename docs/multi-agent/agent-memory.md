@@ -184,6 +184,43 @@ a `wait` object with `--json`) and leaves the four keys out of its metadata
 section. `bd prime` teaches agents these conventions, using the labels and link
 kinds from config.
 
+## Answers: choices or free text
+
+A question bead says how it is answered, so a viewer such as `bv` shows the
+right buttons without guessing the options from the description:
+
+```bash
+bd create --title "Mask or no mask?" --type task --label needs-decision \
+  --choice "Keep the mask" --choice "Drop it" --recommended a
+bd create --title "Which name for the boss?" --type task --label needs-decision --free-text
+bd update bd-c3d4 --choice "Keep" --choice "Drop"    # replaces the whole list
+bd update bd-c3d4 --clear-choices                    # drops choices and free text
+```
+
+`--choice` is repeatable (2 to 8, in the order shown). bd gives them the keys
+`a`, `b`, `c`... itself. `--recommended` takes a letter or a 1-based number and
+must come with `--choice` in the same command, because the choices are replaced
+as a whole. `--free-text` says the answer is prose: the viewer shows a text box
+and no buttons. It cannot be combined with `--choice`, and writing one drops the
+other. `bd update` refuses `--metadata` next to these flags.
+
+They are stored in two metadata keys, so they export, import and sync like any
+metadata: `choices`, an array of `{"key", "text", "recommended"}`, and
+`free_text`, `true`. `bd show` prints a `CHOICES:` block (or `ANSWER: free
+text`), `bd show --context` carries `choices` and `free_text` fields, and
+`bd show --json` has both keys under `metadata`.
+
+A bead that carries a `choices.labels` label (default `needs-decision`) but has
+neither draws a warning at `bd create` and `bd update`, and `bd lint` lists it.
+Set `choices.on-missing` to `error` to refuse it, or to `none` to stay quiet.
+`bd update` runs the check only when the command adds or sets labels or touches
+the choices. A command that leaves the choices alone is judged only on the
+labels it brings in, so an older question that already carries the label is
+never refused for an unrelated edit. The
+check covers the flag paths of `bd create` and `bd update`, not `--file`,
+`--graph` or the form. A bead filed before these flags keeps working: `bv` falls
+back to reading the options from its description.
+
 ## Spotting an abandoned claim
 
 `bd update --claim` takes a lease that `bd heartbeat` keeps alive. When a

@@ -23,6 +23,10 @@ to the built-ins above (built-in requirements are never relaxed):
 
   bd config set lint.sections.epic "Standards scorecard, Cost"
 
+A question bead (one carrying a choices.labels label, by default
+needs-decision) must also declare how it is answered: --choice (two or more)
+or --free-text. lint reports one that does not, whatever choices.on-missing says.
+
 Examples:
   bd lint                    # Lint all open issues
   bd lint bd-abc             # Lint specific issue

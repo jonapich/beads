@@ -403,6 +403,18 @@ pointless).`,
 		setMetadataFlags = append(setMetadataFlags, stageEdits...)
 		setMetadataFlags = append(setMetadataFlags, claimAttribution...)
 		unsetMetadataFlags = append(unsetMetadataFlags, agentUnsets...)
+		choiceSet, choiceUnset, choicesTouched, err := choiceFlagEdits(cmd)
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+		if choicesTouched && cmd.Flags().Changed("metadata") {
+			return HandleErrorRespectJSON("cannot combine --metadata with --choice, --free-text or --clear-choices")
+		}
+		unsetMetadataFlags = append(unsetMetadataFlags, choiceUnset...)
+		if len(choiceSet) > 0 {
+			updates[opSetMetadataRaw] = choiceSet
+		}
+		choiceEditsOfCommand := choiceEdits{set: choiceSet, unset: choiceUnset, touched: choicesTouched}
 		if len(setMetadataFlags) > 0 {
 			updates[storageissueops.OpSetMetadata] = setMetadataFlags
 		}
@@ -522,7 +534,11 @@ pointless).`,
 
 			// A bead awaiting the user's approval can't be claimed yet. Only the
 			// claim is gated; other edits go through. Nothing is written.
-			if claimFlag {
+			// A question that declares no answers (choices.on-missing: error)
+			// is refused the same way, when this command touches its labels or
+			// choices. Both checks read the labels once.
+			checkChoicesNow := choicesCheckNeeded(updates, choiceEditsOfCommand)
+			if claimFlag || checkChoicesNow {
 				labels, lerr := issueStore.GetLabels(ctx, result.ResolvedID)
 				if lerr != nil {
 					fmt.Fprintf(os.Stderr, "Error reading labels of %s: %s\n", id, remedy.PrintedMessage(lerr))
@@ -530,11 +546,27 @@ pointless).`,
 					closeIfUnmutated(result)
 					continue
 				}
-				if refusal := approvalClaimRefusal(id, labels); refusal != nil {
-					fmt.Fprintf(os.Stderr, "Error claiming %s: %s\n", id, remedy.PrintedMessage(refusal))
-					recordFailure(id, refusal.Error())
-					closeIfUnmutated(result)
-					continue
+				if claimFlag {
+					if refusal := approvalClaimRefusal(id, labels); refusal != nil {
+						fmt.Fprintf(os.Stderr, "Error claiming %s: %s\n", id, remedy.PrintedMessage(refusal))
+						recordFailure(id, refusal.Error())
+						closeIfUnmutated(result)
+						continue
+					}
+				}
+				if checkChoicesNow {
+					add, _ := updates["add_labels"].([]string)
+					remove, _ := updates["remove_labels"].([]string)
+					var replace *[]string
+					if set, ok := updates["set_labels"].([]string); ok {
+						replace = &set
+					}
+					if cerr := checkChoicesOnUpdate(id, labels, issue.Metadata, add, remove, replace, choiceEditsOfCommand); cerr != nil {
+						fmt.Fprintf(os.Stderr, "Error updating %s: %s\n", id, remedy.PrintedMessage(cerr))
+						recordFailure(id, cerr.Error())
+						closeIfUnmutated(result)
+						continue
+					}
 				}
 			}
 
@@ -839,7 +871,12 @@ func buildUpdatePatch(updates map[string]interface{}) (issueops.IssuePatch, erro
 				if err != nil {
 					return issueops.IssuePatch{}, err
 				}
-				patch.Metadata.Set = set
+				mergeMetadataSet(&patch.Metadata.Set, set)
+			}
+		case opSetMetadataRaw:
+			var raw map[string]json.RawMessage
+			if raw, ok = value.(map[string]json.RawMessage); ok {
+				mergeMetadataSet(&patch.Metadata.Set, raw)
 			}
 		case storageissueops.OpUnsetMetadata:
 			patch.Metadata.Unset, ok = value.([]string)
@@ -1165,6 +1202,7 @@ func init() {
 	updateCmd.Flags().String("wait-on", "", "Record what a question bead waits on before the user can answer: a link kind (config link.kinds, e.g. mock, capture, build). Sets metadata wait, wait_at and wait_by; bd link add of the same kind clears it")
 	updateCmd.Flags().String("wait-note", "", "Short text saying what exactly the bead waits on (metadata wait_note); needs --wait-on")
 	updateCmd.Flags().Bool("clear-wait", false, "Remove the wait: unsets metadata wait, wait_note, wait_at and wait_by; cannot combine with --wait-on or --wait-note")
+	registerChoiceFlags(updateCmd, true)
 	// Time-based scheduling flags (GH#820)
 	// Examples:
 	//   --due=+6h           Due in 6 hours

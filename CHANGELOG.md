@@ -148,6 +148,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `bd show --context` shows the wait.
   - `bd prime` teaches the labels and `--wait-on`, reading both from config.
 
+- **Questions for the user declare how they are answered.** A viewer no longer
+  has to guess a decision's options from its description.
+  - `bd create` and `bd update` take `--choice "text"` (repeatable, 2 to 8,
+    keyed a, b, c in order), `--recommended <letter|number>` and `--free-text`.
+    `bd update --clear-choices` drops them. They are stored as the metadata keys
+    `choices` (an array of `{key, text, recommended}`) and `free_text`, which are
+    mutually exclusive, so they export and sync with the bead.
+  - `bd show` prints a `CHOICES:` block (or `ANSWER: free text`), and
+    `bd show --context` carries `choices` and `free_text`.
+  - A bead carrying a `choices.labels` label (default `needs-decision`) without
+    either draws a warning at `bd create` and `bd update`; config
+    `choices.on-missing: error` refuses it and `none` silences it. `bd lint`
+    always lists it. `bd update` checks only when it adds or sets labels or
+    touches the choices, and judges only the labels it brings in unless it
+    touches the choices.
+  - `bd prime` teaches `--choice` and `--free-text`.
+
 - **Post-close sign-off.** An agent that closes a bead can leave a summary of
   the calls it made on the user's behalf, and the bead then waits for the
   user to approve or dispute it.

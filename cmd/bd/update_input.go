@@ -30,6 +30,9 @@ type updateInput struct {
 	unsetMetadata    []string
 	mergeMetadataIn  json.RawMessage
 	clearDeferStatus bool
+	// choices is what --choice, --free-text and --clear-choices do to the
+	// bead's choices; the check of choices.on-missing reads it beside the labels.
+	choices choiceEdits
 	// bd-wsqvw conditional-update guards; non-nil only when the flag was
 	// explicitly passed (a pointer to "" is the real "expected unassigned"
 	// guard).
@@ -260,6 +263,18 @@ func gatherUpdateInput(ctx context.Context, cmd *cobra.Command) (*updateInput, e
 	}
 	in.setMetadata = append(setMetadataFlags, agentEdits...)
 	in.unsetMetadata = append(unsetMetadataFlags, agentUnsets...)
+	choiceSet, choiceUnset, choicesTouched, err := choiceFlagEdits(cmd)
+	if err != nil {
+		return nil, HandleErrorRespectJSON("%v", err)
+	}
+	if choicesTouched && cmd.Flags().Changed("metadata") {
+		return nil, HandleErrorRespectJSON("cannot combine --metadata with --choice, --free-text or --clear-choices")
+	}
+	in.choices = choiceEdits{set: choiceSet, unset: choiceUnset, touched: choicesTouched}
+	in.unsetMetadata = append(in.unsetMetadata, choiceUnset...)
+	if len(choiceSet) > 0 {
+		in.fields[opSetMetadataRaw] = choiceSet
+	}
 
 	in.claim, _ = cmd.Flags().GetBool("claim")
 

@@ -228,6 +228,11 @@ func newCreateFlagsCommand(t *testing.T, args ...string) *cobra.Command {
 				t.Fatalf("--%s has a non-empty slice default %q, which this clone does not reproduce", f.Name, f.DefValue)
 			}
 			cmd.Flags().StringSlice(f.Name, nil, f.Usage)
+		case "stringArray":
+			if f.DefValue != "[]" {
+				t.Fatalf("--%s has a non-empty array default %q, which this clone does not reproduce", f.Name, f.DefValue)
+			}
+			cmd.Flags().StringArray(f.Name, nil, f.Usage)
 		default:
 			t.Fatalf("--%s has unhandled flag type %q", f.Name, f.Value.Type())
 		}

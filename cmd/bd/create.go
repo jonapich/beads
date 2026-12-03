@@ -283,6 +283,13 @@ var createCmd = &cobra.Command{
 			return HandleError("%v", err)
 		}
 
+		// --choice / --free-text: how the question is answered, and the
+		// choices.on-missing check on a question that declares neither.
+		metadata, err = applyChoicesOnCreate(cmd, explicitID, labels, metadata)
+		if err != nil {
+			return HandleError("%v", err)
+		}
+
 		validateTemplate, _ := cmd.Flags().GetBool("validate")
 		validationMode := config.GetString("validation.on-create")
 		if validateTemplate || validationMode == "error" || validationMode == "warn" {
@@ -994,6 +1001,7 @@ func init() {
 	createCmd.Flags().String("due", "", "Due date/time. Formats: +6h, +1d, +2w, tomorrow, next monday, 2025-01-15")
 	createCmd.Flags().String("defer", "", "Defer until date (issue hidden from bd ready until then). Same formats as --due")
 	createCmd.Flags().String("metadata", "", "Set custom metadata (JSON object, or @file.json to read from file)")
+	registerChoiceFlags(createCmd, false)
 	createCmd.Flags().Bool("approved", false, "With config approval.required: create the issue already approved (skips the needs-approval stamp); use only when the user asked for this exact issue in their own words. Ignored when approval.required is off")
 	// Note: --json flag is defined as a persistent flag in main.go, not here
 	rootCmd.AddCommand(createCmd)

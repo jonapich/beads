@@ -624,6 +624,7 @@ bd create [title] [flags]
       --approved                  With config approval.required: create the issue already approved (skips the needs-approval stamp); use only when the user asked for this exact issue in their own words. Ignored when approval.required is off
   -a, --assignee string           Assignee
       --body-file string          Read description from file (use - for stdin)
+      --choice stringArray        Offer an answer to a question bead (repeatable, 2-8; stored as metadata choices; bv shows one button each)
       --context string            Additional context for the issue
       --defer string              Defer until date (issue hidden from bd ready until then). Same formats as --due
       --deps strings              Dependencies as 'type:id' or bare 'id'. Bare 'id', 'depends-on:id', and 'blocked-by:id' all make THIS issue depend on id; 'blocks:id' reverses direction (id depends on this issue). E.g. 'blocked-by:bd-20,discovered-from:bd-15'
@@ -641,6 +642,7 @@ bd create [title] [flags]
       --external-ref string       External reference (e.g., 'gh-9', 'jira-ABC', Linear URL)
   -f, --file string               Create one issue per ## heading (### fields attach to that issue); for title plus description-from-file, use --body-file
       --force                     Force creation even if prefix doesn't match database prefix
+      --free-text                 Say the question is answered in prose, not by picking a choice (stored as metadata free_text); cannot combine with --choice
       --graph string              Create a graph of issues with dependencies from JSON plan file
       --id string                 Explicit issue ID (e.g., 'bd-42' for partitioning)
   -l, --labels strings            Labels (comma-separated)
@@ -651,6 +653,7 @@ bd create [title] [flags]
       --notes string              Notes
       --parent string             Parent issue ID for hierarchical child (e.g., 'bd-a3f8e9')
   -p, --priority string           Priority (0-4 or P0-P4, 0=highest) (default "2")
+      --recommended string        Mark one --choice as the recommended default: its letter (a-h, in --choice order) or 1-based number; needs --choice in the same command
       --repo string               Target repository for issue (overrides auto-routing)
       --silent                    Output only the issue ID (for scripting)
       --skills string             Required skills for this issue
@@ -2121,7 +2124,9 @@ bd update [id...] [flags]
   -a, --assignee string              Assignee
       --await-id string              Set gate await_id (e.g., GitHub run ID for gh:run gates)
       --body-file string             Read description from file (use - for stdin)
+      --choice stringArray           Offer an answer to a question bead (repeatable, 2-8; stored as metadata choices; bv shows one button each)
       --claim                        Atomically claim the issue (sets assignee to you, status to in_progress; idempotent if already claimed by you; issues assigned to a pool alias listed in the claim.pools config are claimable too)
+      --clear-choices                Remove the choices or the free-text mark (unsets metadata choices and free_text); cannot combine with --choice, --recommended or --free-text
       --clear-notes                  Clear the notes field (--notes "" is refused: an empty value is usually a dead command substitution)
       --clear-wait                   Remove the wait: unsets metadata wait, wait_note, wait_at and wait_by; cannot combine with --wait-on or --wait-note
       --defer string                 Defer until date (empty to clear). Issue hidden from bd ready until then, then auto-wakes to open
@@ -2133,6 +2138,7 @@ bd update [id...] [flags]
   -e, --estimate int                 Time estimate in minutes (e.g., 60 for 1 hour)
       --external-ref string          External reference (e.g., 'gh-9', 'jira-ABC', Linear URL)
       --force                        Override refusals: let -a/--assignee overwrite another actor's live in_progress claim (use only for abandoned claims — crashed agent, expired lease; prefer bd reclaim), let -s/--status move the issue into closed (or a configured done status) despite open children or a live blocker (same as bd close --force), and let --notes overwrite existing non-empty notes (use --append-notes to preserve history instead)
+      --free-text                    Say the question is answered in prose, not by picking a choice (stored as metadata free_text); cannot combine with --choice
       --history                      Clear no-history flag (re-enable Dolt commit history)
       --if-assignee string           Apply the update only if the current assignee equals this value (--if-assignee '' requires unassigned); a mismatch writes nothing and exits 13 (vs 1 for other failures). Requires a field update; cannot combine with --claim
       --if-revision bd show --json   Apply the write only if the issue's current revision equals this value (the decimal int64 from bd show --json's "revision" field). One id only: refused before any write when combined with more than one issue id. A mismatch writes nothing and exits 13 (vs 1 for other failures). Composes with --if-assignee/--if-status: all guards present must hold.
@@ -2143,6 +2149,7 @@ bd update [id...] [flags]
       --parent string                New parent issue ID (reparents the issue, use empty string to remove parent)
       --persistent                   Mark issue as persistent (promote wisp to regular issue)
   -p, --priority string              Priority (0-4 or P0-P4, 0=highest)
+      --recommended string           Mark one --choice as the recommended default: its letter (a-h, in --choice order) or 1-based number; needs --choice in the same command
       --remove-label strings         Remove labels (repeatable)
       --session string               Claude Code session ID for status=closed, and recorded as metadata claim.session/claim.at with --claim (or set CLAUDE_SESSION_ID env var)
       --set-labels strings           Set labels, replacing all existing (repeatable)
@@ -2325,6 +2332,10 @@ Additional per-type sections can be required via config; they are ADDITIVE
 to the built-ins above (built-in requirements are never relaxed):
 
   bd config set lint.sections.epic "Standards scorecard, Cost"
+
+A question bead (one carrying a choices.labels label, by default
+needs-decision) must also declare how it is answered: --choice (two or more)
+or --free-text. lint reports one that does not, whatever choices.on-missing says.
 
 Examples:
   bd lint                    # Lint all open issues
