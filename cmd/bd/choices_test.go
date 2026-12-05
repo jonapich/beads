@@ -106,6 +106,56 @@ func TestChoiceFlagEdits(t *testing.T) {
 	}
 }
 
+// TestRecommendedAloneErrorWording: only bd update can replace choices, so only
+// its error says so.
+func TestRecommendedAloneErrorWording(t *testing.T) {
+	_, _, _, err := choiceFlagEdits(choiceTestCmd(t, false, "--recommended", "a"))
+	if err == nil || !strings.Contains(err.Error(), "--recommended needs --choice in the same command") {
+		t.Fatalf("create: err = %v", err)
+	}
+	if strings.Contains(err.Error(), "replaced") {
+		t.Errorf("create error %q mentions replacing choices", err)
+	}
+	_, _, _, err = choiceFlagEdits(choiceTestCmd(t, true, "--recommended", "a"))
+	if err == nil || !strings.Contains(err.Error(), "the choices are replaced as a whole") {
+		t.Errorf("update: err = %v, want the replaced-as-a-whole clause", err)
+	}
+}
+
+// TestApplyChoicesOnCreateDropsExclusiveKey: the choice flags unset the key they
+// exclude, even when --metadata brought it in.
+func TestApplyChoicesOnCreateDropsExclusiveKey(t *testing.T) {
+	initConfigForTest(t)
+	cases := []struct {
+		name     string
+		args     []string
+		base     string
+		wantKey  string
+		wantGone string
+	}{
+		{"choices drop free_text", []string{"--choice", "x", "--choice", "y"}, `{"free_text":true,"other":1}`, metaChoices, metaFreeText},
+		{"free text drops choices", []string{"--free-text"}, `{"choices":[{"key":"a","text":"x"},{"key":"b","text":"y"}],"other":1}`, metaFreeText, metaChoices},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := applyChoicesOnCreate(choiceTestCmd(t, false, tc.args...), "", nil, json.RawMessage(tc.base))
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := metadataMap(got)
+			if _, ok := m[tc.wantKey]; !ok {
+				t.Errorf("metadata %s lacks %s", got, tc.wantKey)
+			}
+			if _, ok := m[tc.wantGone]; ok {
+				t.Errorf("metadata %s still has %s", got, tc.wantGone)
+			}
+			if _, ok := m["other"]; !ok {
+				t.Errorf("metadata %s lost an unrelated key", got)
+			}
+		})
+	}
+}
+
 func TestIssueChoices(t *testing.T) {
 	cases := []struct {
 		name     string

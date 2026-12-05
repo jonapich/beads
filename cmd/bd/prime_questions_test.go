@@ -63,6 +63,29 @@ func TestPrimeTeachesChoiceFlags(t *testing.T) {
 	}
 }
 
+// TestPrimeChoiceExampleLabel pins that the example names a real label (the
+// first choices.labels entry that is awaiting-user) and falls back to the
+// placeholder when none is.
+func TestPrimeChoiceExampleLabel(t *testing.T) {
+	initConfigForTest(t)
+	if out := primeCLIOutput(t); !strings.Contains(out, "bd create ... --label needs-decision --choice") {
+		t.Errorf("default prime example should use needs-decision")
+	}
+
+	initConfigForTest(t)
+	config.Set(cfgAwaitingUserLabels, []string{"needs-design", "parked"})
+	config.Set(cfgChoicesLabels, []string{"other", "parked", "needs-design"})
+	if out := primeCLIOutput(t); !strings.Contains(out, "bd create ... --label parked --choice") {
+		t.Errorf("example should use the first choices label that is awaiting-user")
+	}
+
+	initConfigForTest(t)
+	config.Set(cfgAwaitingUserLabels, []string{"needs-design", "parked"})
+	if out := primeCLIOutput(t); !strings.Contains(out, "bd create ... --label <label> --choice") {
+		t.Errorf("example should fall back to <label>")
+	}
+}
+
 // TestPrimeQuestionConventionsFollowConfig pins that the labels and link kinds
 // come from config, not from the defaults.
 func TestPrimeQuestionConventionsFollowConfig(t *testing.T) {

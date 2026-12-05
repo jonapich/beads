@@ -894,8 +894,17 @@ func primeQuestionGuidance() string {
 		}
 		fmt.Fprintf(&sb, "- `%s` - %s\n", label, hint)
 	}
-	sb.WriteString("\nGive a question its answers as flags, not prose: `bd create ... --label <label> --choice \"Keep the mask\" --choice \"Drop it\" --recommended a`. " +
-		"A question answered in prose takes `--free-text`. `bd update <id> --choice ...` replaces the choices; `--clear-choices` drops them. " +
+	// The example names a label the choices check covers (choices.labels) that is
+	// also an awaiting-user label, so an agent does not copy a placeholder.
+	exampleLabel := "<label>"
+	for _, l := range configList(cfgChoicesLabels, defaultChoicesLabels) {
+		if containsString(labels, l) {
+			exampleLabel = l
+			break
+		}
+	}
+	fmt.Fprintf(&sb, "\nGive a question its answers as flags, not prose: `bd create ... --label %s --choice \"Keep the mask\" --choice \"Drop it\" --recommended a`. ", exampleLabel)
+	sb.WriteString("A question answered in prose takes `--free-text`. `bd update <id> --choice ...` replaces the choices; `--clear-choices` drops them. " +
 		"A decision question that declares neither draws a warning (config `choices.on-missing: error` refuses it), and `bd lint` lists it.\n")
 	fmt.Fprintf(&sb, "\nWhen the thing the user must look at or play does not exist yet, record what the question waits on, so it is not offered as ready: `bd update <id> --wait-on %s [--wait-note \"what exactly\"]`. "+
 		"Attaching it with `bd link add <id> --kind <same kind> --url ...` ends the wait in the same write; `bd update <id> --clear-wait` drops it by hand. "+

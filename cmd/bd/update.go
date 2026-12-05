@@ -415,6 +415,7 @@ pointless).`,
 			updates[opSetMetadataRaw] = choiceSet
 		}
 		choiceEditsOfCommand := choiceEdits{set: choiceSet, unset: choiceUnset, touched: choicesTouched}
+		checkChoicesNow := choicesCheckNeeded(updates, choiceEditsOfCommand)
 		if len(setMetadataFlags) > 0 {
 			updates[storageissueops.OpSetMetadata] = setMetadataFlags
 		}
@@ -537,7 +538,6 @@ pointless).`,
 			// A question that declares no answers (choices.on-missing: error)
 			// is refused the same way, when this command touches its labels or
 			// choices. Both checks read the labels once.
-			checkChoicesNow := choicesCheckNeeded(updates, choiceEditsOfCommand)
 			if claimFlag || checkChoicesNow {
 				labels, lerr := issueStore.GetLabels(ctx, result.ResolvedID)
 				if lerr != nil {

@@ -132,7 +132,11 @@ func choiceFlagEdits(cmd *cobra.Command) (set map[string]json.RawMessage, unset 
 		return map[string]json.RawMessage{metaFreeText: json.RawMessage("true")}, []string{metaChoices}, true, nil
 	}
 	if !haveChoices {
-		return nil, nil, false, fmt.Errorf("--recommended needs --choice in the same command; the choices are replaced as a whole")
+		msg := "--recommended needs --choice in the same command"
+		if cmd.Flags().Lookup("clear-choices") != nil {
+			msg += "; the choices are replaced as a whole"
+		}
+		return nil, nil, false, fmt.Errorf("%s", msg)
 	}
 	if len(choiceFlags) < minChoices {
 		return nil, nil, false, fmt.Errorf("a question needs at least two --choice, or --free-text")
@@ -257,7 +261,7 @@ func checkChoices(id string, labels []string, meta json.RawMessage) error {
 // bead's metadata and applies choices.on-missing to its final labels. It runs
 // after the approval stamp, so the check sees what will be written.
 func applyChoicesOnCreate(cmd *cobra.Command, id string, labels []string, metadata json.RawMessage) (json.RawMessage, error) {
-	set, _, _, err := choiceFlagEdits(cmd)
+	set, unset, _, err := choiceFlagEdits(cmd)
 	if err != nil {
 		return nil, err
 	}
@@ -266,11 +270,29 @@ func applyChoicesOnCreate(cmd *cobra.Command, id string, labels []string, metada
 		if err != nil {
 			return nil, err
 		}
+		// The flags are exclusive: drop what they unset, even when --metadata
+		// brought it in (--metadata '{"free_text":true}' with --choice).
+		metadata, err = unsetMetadataKeys(metadata, unset)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := checkChoices(id, labels, metadata); err != nil {
 		return nil, err
 	}
 	return metadata, nil
+}
+
+// unsetMetadataKeys drops keys from a metadata JSON object.
+func unsetMetadataKeys(base json.RawMessage, keys []string) (json.RawMessage, error) {
+	if len(keys) == 0 {
+		return base, nil
+	}
+	m := metadataMap(base)
+	for _, k := range keys {
+		delete(m, k)
+	}
+	return json.Marshal(m)
 }
 
 // choiceEdits is what an update command does to a bead's choices.
