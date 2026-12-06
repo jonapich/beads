@@ -653,6 +653,7 @@ var roleContractCases = []roleContract{
 		RunReaderReadyBriefDropsTheFreeFormTextAndNothingElse,
 		RunReaderListTimeBoundsAreStrictAndWholeSecond,
 		RunReaderListFilterFamiliesNarrowToTheirRows,
+		RunReaderListNoChildrenExcludesEveryParent,
 	),
 
 	roleCases("ReadyClaimer", "ReadyClaimer() and IssueReader()", oncePerRole,

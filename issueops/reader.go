@@ -412,9 +412,17 @@ type ListRequest struct {
 	// CountRequest refuses it and in the sentence `bd list --parent X
 	// --no-parent` refuses with, rather than answered with only the edge-less
 	// rows under X's dotted id, which both clauses match.
-	ParentID string
-	NoParent bool
-	MolType  *MolType
+	//
+	// NoChildren is NoParent's mirror: it restricts to rows that are the
+	// parent of no other issue, that is, that no parent-child dependency edge
+	// points at, whatever the child's status (a closed child still makes its
+	// parent a parent). It combines with ParentID and with NoParent, so
+	// ParentID X with NoChildren is X's childless children, and NoParent with
+	// NoChildren is the standalone issues. The ReadyFlag arm refuses it.
+	ParentID   string
+	NoParent   bool
+	NoChildren bool
+	MolType    *MolType
 	// WispType matches the wisp_type COLUMN, which both tables carry. It is
 	// therefore a predicate and not a plane selector: it does not admit the
 	// ephemeral plane, and on a default listing — where that plane is
@@ -458,7 +466,7 @@ type ListRequest struct {
 	// fields rather than answering a wider question than was asked. That is
 	// IDFilter, TitleSearch, SpecPrefix, the four *Contains fields,
 	// ExternalRef, every Created/Updated/Closed/Defer/Due bound, DeferredFlag,
-	// OverdueFlag, EmptyDesc, NoLabels, NoParent, PinnedFlag, ExcludeStatus, PriorityMin,
+	// OverdueFlag, EmptyDesc, NoLabels, NoParent, NoChildren, PinnedFlag, ExcludeStatus, PriorityMin,
 	// PriorityMax, and the keyset position. There is no fallback: no
 	// combination of the two silently widens the answer.
 	//

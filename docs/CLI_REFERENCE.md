@@ -1311,6 +1311,7 @@ bd list [flags]
       --metadata-field stringArray   Filter by metadata field (key=value, repeatable)
       --mol-type string              Filter by molecule type: swarm, patrol, or work
       --no-assignee                  Filter issues with no assignee
+      --no-children                  Exclude parent issues, those with at least one child of any status (combine with --no-parent for standalone issues)
       --no-labels                    Filter issues with no labels
       --no-pager                     Disable pager output
       --no-parent                    Exclude child issues (show only top-level issues)

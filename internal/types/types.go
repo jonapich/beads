@@ -2304,6 +2304,10 @@ type IssueFilter struct {
 	ParentID *string // Filter by parent issue (via parent-child dependency)
 	NoParent bool    // Exclude issues that are children of another issue
 
+	// NoChildren excludes issues that are the parent of at least one other issue,
+	// whatever the child's status.
+	NoChildren bool
+
 	// Molecule type filtering
 	MolType *MolType // Filter by molecule type (nil = any, swarm/patrol/work)
 

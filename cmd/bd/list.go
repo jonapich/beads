@@ -544,6 +544,7 @@ func init() {
 	listCmd.Flags().String("filter-parent", "", "Alias for --parent")
 	_ = listCmd.Flags().MarkHidden("filter-parent") // Only fails if flag missing (caught in tests)
 	listCmd.Flags().Bool("no-parent", false, "Exclude child issues (show only top-level issues)")
+	listCmd.Flags().Bool("no-children", false, "Exclude parent issues, those with at least one child of any status (combine with --no-parent for standalone issues)")
 
 	// Molecule type filtering
 	listCmd.Flags().String("mol-type", "", "Filter by molecule type: swarm, patrol, or work")

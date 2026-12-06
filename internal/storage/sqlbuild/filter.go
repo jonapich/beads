@@ -179,6 +179,14 @@ func BuildIssueFilterClauses(query string, filter types.IssueFilter, tables Filt
 	if filter.NoParent {
 		whereClauses = append(whereClauses, fmt.Sprintf("id NOT IN (SELECT issue_id FROM %s WHERE type = 'parent-child')", tables.Dependencies))
 	}
+	if filter.NoChildren {
+		// The mirror of NoParent: an issue is a parent when some parent-child
+		// edge points at it, whatever the child's status (a closed child still
+		// counts). The IS NOT NULL guard is load-bearing: NOT IN over a set that
+		// holds a NULL is never true, and the target expression is NULL for an
+		// edge whose three target columns are all unset.
+		whereClauses = append(whereClauses, fmt.Sprintf("id NOT IN (SELECT %s FROM %s WHERE type = 'parent-child' AND %s IS NOT NULL)", DepTargetExpr, tables.Dependencies, DepTargetExpr))
+	}
 
 	if filter.MolType != nil {
 		whereClauses = append(whereClauses, "mol_type = ?")

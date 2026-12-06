@@ -273,6 +273,12 @@ func TestReaderListFilterFamiliesNarrowToTheirRows(t *testing.T) {
 	conformance.RunReaderListFilterFamiliesNarrowToTheirRows(t, ctx, fixture)
 }
 
+func TestReaderListNoChildrenExcludesEveryParent(t *testing.T) {
+	fixture, ctx, cleanup := newDoltReaderFixture(t, "rdr")
+	defer cleanup()
+	conformance.RunReaderListNoChildrenExcludesEveryParent(t, ctx, fixture)
+}
+
 func TestReaderListBriefDropsTheFreeFormTextAndNothingElse(t *testing.T) {
 	fixture, ctx, cleanup := newDoltReaderFixture(t, "rdr")
 	defer cleanup()

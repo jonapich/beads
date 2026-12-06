@@ -90,6 +90,7 @@ var readyScopeFields = []readyScopeField{
 	{"EmptyDesc", "--empty-description", func(r ListRequest) bool { return r.EmptyDesc }},
 	{"NoLabels", "--no-labels", func(r ListRequest) bool { return r.NoLabels }},
 	{"NoParent", "--no-parent", func(r ListRequest) bool { return r.NoParent }},
+	{"NoChildren", "--no-children", func(r ListRequest) bool { return r.NoChildren }},
 	{"PinnedFlag", "--pinned", func(r ListRequest) bool { return r.PinnedFlag }},
 	// No `bd list` flag sets ExcludeStatus yet, so its wire name stands in.
 	{"ExcludeStatus", "exclude_status", func(r ListRequest) bool { return len(r.ExcludeStatus) > 0 }},

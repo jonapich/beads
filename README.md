@@ -325,7 +325,8 @@ capability, `issues.list.filters`. Time bounds are resolved on the client as
 they are locally; `--overdue` compares against the server's clock. The
 default `--parent` tree view does not carry those filters yet and refuses one
 rather than drop it; `--flat` or `--json` applies them to the parent's direct
-children (not its whole subtree).
+children (not its whole subtree). `--no-children` is not on the wire yet, and
+the client refuses it rather than answer with the parents it excludes.
 `bd show --current` finds the actor's in-progress or hooked issue through the
 server's boolean query. `bd recompute-blocked` is a no-op that exits 0: the
 server maintains `is_blocked` on every write, and repairing a stale flag is

@@ -398,6 +398,9 @@ func BuildListFilter(in issueops.ListRequest, cfg ListConfig) (types.IssueFilter
 	if in.NoParent {
 		filter.NoParent = true
 	}
+	if in.NoChildren {
+		filter.NoChildren = true
+	}
 
 	if in.MolType != nil {
 		filter.MolType = in.MolType

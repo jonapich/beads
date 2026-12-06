@@ -406,6 +406,7 @@ func TestBuildIssueFilterClauses_BooleanFilters(t *testing.T) {
 		{name: "no assignee", filter: types.IssueFilter{NoAssignee: true}},
 		{name: "no labels", filter: types.IssueFilter{NoLabels: true}},
 		{name: "no parent", filter: types.IssueFilter{NoParent: true}},
+		{name: "no children", filter: types.IssueFilter{NoChildren: true}},
 		{name: "deferred", filter: types.IssueFilter{Deferred: true}},
 		{name: "overdue", filter: types.IssueFilter{Overdue: true}},
 	}
@@ -537,6 +538,51 @@ func TestBuildIssueFilterClauses_WispsTables(t *testing.T) {
 	}
 	if issuesClauses[0] == wispsClauses[0] {
 		t.Error("expected different table names in issues vs wisps clauses")
+	}
+}
+
+// TestBuildIssueFilterClauses_NoChildren pins the clause's shape: it looks at
+// parent-child edges only (a child's status never enters it, so a closed child
+// still makes its parent a parent), reads the edge's TARGET, and guards the
+// NOT IN subquery against NULL targets, which would otherwise make the whole
+// predicate never true. It composes with NoParent as two independent clauses.
+func TestBuildIssueFilterClauses_NoChildren(t *testing.T) {
+	t.Parallel()
+
+	clauses, args, err := BuildIssueFilterClauses("", types.IssueFilter{NoChildren: true}, IssuesFilterTables)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(clauses) != 1 || len(args) != 0 {
+		t.Fatalf("clauses=%v args=%v, want one clause and no args", clauses, args)
+	}
+	for _, want := range []string{
+		"id NOT IN (SELECT " + sqlbuild.DepTargetExpr + " FROM dependencies",
+		"type = 'parent-child'",
+		sqlbuild.DepTargetExpr + " IS NOT NULL",
+	} {
+		if !strings.Contains(clauses[0], want) {
+			t.Errorf("clause %q does not contain %q", clauses[0], want)
+		}
+	}
+	if strings.Contains(clauses[0], "status") {
+		t.Errorf("clause %q reads a status: a closed child must still count", clauses[0])
+	}
+
+	wisps, _, err := BuildIssueFilterClauses("", types.IssueFilter{NoChildren: true}, WispsFilterTables)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(wisps) != 1 || !strings.Contains(wisps[0], "FROM wisp_dependencies") {
+		t.Errorf("wisps clause = %v, want one clause over wisp_dependencies", wisps)
+	}
+
+	both, _, err := BuildIssueFilterClauses("", types.IssueFilter{NoChildren: true, NoParent: true}, IssuesFilterTables)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(both) != 2 {
+		t.Errorf("NoChildren with NoParent = %d clauses, want 2: %v", len(both), both)
 	}
 }
 

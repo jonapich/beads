@@ -3497,6 +3497,92 @@ func RunReaderListFilterFamiliesNarrowToTheirRows(t *testing.T, ctx context.Cont
 	}
 }
 
+// RunReaderListNoChildrenExcludesEveryParent pins ListRequest.NoChildren, the
+// mirror of NoParent: a row that some parent-child edge points at is left out,
+// whatever the status of the child on the other end of the edge.
+//
+// It is its own case rather than a row of the filter-families table because
+// the served reader refuses the field (E-ListRequest.NoChildren: listIssues
+// publishes no no_children parameter), and that table runs there too.
+//
+// The tree is top -> {leafA, mid -> grand}, soloParent -> closedKid (closed),
+// and loose, with no edge at all. The combination arms are the point: NoChildren
+// with NoParent answers the standalone rows, NoChildren under ParentID answers
+// that parent's childless children, and the default listing, which hides closed
+// rows, still leaves soloParent out because its only child is closed.
+func RunReaderListNoChildrenExcludesEveryParent(t *testing.T, ctx context.Context, fixture ReaderFixture) {
+	t.Helper()
+	seed := func(name string, mutate func(*types.Issue)) string {
+		t.Helper()
+		issue := readerIssue(readerID(fixture, "nc", name), types.TypeTask, "")
+		if mutate != nil {
+			mutate(issue)
+		}
+		seedReaderIssue(t, ctx, fixture, issue)
+		return issue.ID
+	}
+	link := func(child, parent string) {
+		t.Helper()
+		if err := fixture.AddDependency(ctx, &types.Dependency{IssueID: child, DependsOnID: parent, Type: types.DepParentChild}, "seed"); err != nil {
+			t.Fatalf("seed edge %s -> %s: %v", child, parent, err)
+		}
+	}
+	epic := func(i *types.Issue) { i.IssueType = types.TypeEpic }
+
+	top := seed("top", epic)
+	leafA := seed("leaf-a", nil)
+	mid := seed("mid", nil)
+	grand := seed("grand", nil)
+	soloParent := seed("solo-parent", epic)
+	closedKid := seed("closed-kid", func(i *types.Issue) {
+		i.Status = types.StatusClosed
+		closedAt := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+		i.ClosedAt = &closedAt
+	})
+	loose := seed("loose", nil)
+	link(leafA, top)
+	link(mid, top)
+	link(grand, mid)
+	link(closedKid, soloParent)
+
+	idFilter := readerIDFilter(top, leafA, mid, grand, soloParent, closedKid, loose)
+	for _, test := range []struct {
+		name string
+		req  publicops.ListRequest
+		want []string
+	}{
+		{"NoChildren keeps the leaves and drops every parent, a closed child included",
+			publicops.ListRequest{IDFilter: idFilter, AllFlag: true, NoChildren: true},
+			[]string{leafA, grand, closedKid, loose}},
+		{"NoChildren with NoParent keeps the standalone rows",
+			publicops.ListRequest{IDFilter: idFilter, AllFlag: true, NoChildren: true, NoParent: true},
+			[]string{loose}},
+		{"NoChildren under ParentID keeps that parent's childless children",
+			publicops.ListRequest{IDFilter: idFilter, AllFlag: true, NoChildren: true, ParentID: top},
+			[]string{leafA}},
+		{"a closed child still makes its parent a parent under the default status exclusions",
+			publicops.ListRequest{IDFilter: idFilter, NoChildren: true},
+			[]string{leafA, grand, loose}},
+		{"without NoChildren every row is listed",
+			publicops.ListRequest{IDFilter: idFilter, AllFlag: true},
+			[]string{top, leafA, mid, grand, soloParent, closedKid, loose}},
+	} {
+		page, err := fixture.Reader.List(ctx, test.req)
+		if err != nil {
+			t.Errorf("List (%s): %v", test.name, err)
+			continue
+		}
+		assertReaderPageIDSet(t, "List ("+test.name+")", page, test.want)
+	}
+
+	// The ready query cannot carry it, so the combination is refused rather
+	// than answered with the parents the caller asked to leave out.
+	_, err := fixture.Reader.List(ctx, publicops.ListRequest{IDFilter: idFilter, ReadyFlag: true, NoChildren: true})
+	if !errors.Is(err, publicops.ErrValidation) {
+		t.Errorf("List with ReadyFlag and NoChildren = %v, want an error wrapping ErrValidation", err)
+	}
+}
+
 // sortedCopy returns its arguments as a sorted slice.
 func sortedCopy(ids ...string) []string {
 	out := slices.Clone(ids)

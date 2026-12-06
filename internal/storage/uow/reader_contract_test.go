@@ -173,6 +173,9 @@ func TestReaderContract(t *testing.T) {
 	t.Run("ListFilterFamiliesNarrowToTheirRows", func(t *testing.T) {
 		conformance.RunReaderListFilterFamiliesNarrowToTheirRows(t, ctx, fixture)
 	})
+	t.Run("ListNoChildrenExcludesEveryParent", func(t *testing.T) {
+		conformance.RunReaderListNoChildrenExcludesEveryParent(t, ctx, fixture)
+	})
 	t.Run("ListBriefDropsTheFreeFormTextAndNothingElse", func(t *testing.T) {
 		conformance.RunReaderListBriefDropsTheFreeFormTextAndNothingElse(t, ctx, fixture)
 	})

@@ -272,6 +272,12 @@ func TestServedReaderListFilterFamiliesNarrowToTheirRows(t *testing.T) {
 	conformance.RunReaderListFilterFamiliesNarrowToTheirRows(t, t.Context(), servedReaderFixture(t, "rdr"))
 }
 
+func TestServedReaderListNoChildrenExcludesEveryParent(t *testing.T) {
+	skipKnownDivergence(t, "E-ListRequest.NoChildren", readParkBead,
+		"listIssues publishes no no_children parameter, so the client refuses the field rather than answer with the parents it was asked to leave out")
+	conformance.RunReaderListNoChildrenExcludesEveryParent(t, t.Context(), servedReaderFixture(t, "rdr"))
+}
+
 func TestServedReaderListStatusAcceptsACommaSeparatedORSet(t *testing.T) {
 	conformance.RunReaderListStatusAcceptsACommaSeparatedORSet(t, t.Context(), servedReaderFixture(t, "rdr"))
 }

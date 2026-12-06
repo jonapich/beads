@@ -27,6 +27,7 @@ changes below.
 | Post-close sign-off: `bd close --signoff-file`, `bd signoff`, `bd list --signoff` | [Sign-off](/workflows/signoff) |
 | Approval gate on new beads: `approval.required`, `bd approval`, `bd create --approved`, `bd list --approval` | [Approval](/workflows/approval) |
 | Project glossary: `bd glossary set` / `get` / `list` / `remove`, terms stored as `kv.glossary.*` config rows that sync with Dolt; `bd kv set glossary.*` is refused | [Glossary](/workflows/glossary) |
+| `bd list --no-children` leaves out every issue that is the parent of another issue, whatever the child's status; with `--no-parent` it lists standalone issues. It works against a local or proxied-server store and is refused over `bd serve` http | [bd list](/cli-reference/list) |
 | Claim leases last 60 minutes by default, configurable with `bd config set lease.ttl 2h`, for claims, `bd heartbeat` and the default `bd reclaim` grace window, including the claims and heartbeats a `bd serve` process executes | [Configuration](/reference/configuration#claim-lease-length) |
 | `bd prime` tells agents to sign their comments with `--author`, and `BEADS_COMMENT_AUTHOR` sets that author once per agent, for `bd comments add` and the `bd comment` shorthand (which also takes `--kind`) | [Configuration](/reference/configuration#comment-author) |
 | A negative `export.interval` (e.g. `-1`) auto-exports after every change, so viewers such as `bv` see edits at once | [Configuration](/reference/configuration#tool-level-settings-configyaml) |

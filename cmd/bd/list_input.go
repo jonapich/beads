@@ -164,6 +164,7 @@ func gatherListInput(cmd *cobra.Command) (listInput, error) {
 	if in.ParentID != "" && in.NoParent {
 		return in, HandleError("--parent and --no-parent are mutually exclusive")
 	}
+	in.NoChildren, _ = cmd.Flags().GetBool("no-children")
 
 	if s, _ := cmd.Flags().GetString("mol-type"); s != "" {
 		mt := types.MolType(s)

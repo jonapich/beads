@@ -568,6 +568,35 @@ func TestEmbeddedListFilteringStatusAndHierarchy(t *testing.T) {
 		}
 	})
 
+	t.Run("no_children", func(t *testing.T) {
+		issues := bdListJSON(t, bd, dir, "--no-children", "--limit", "0")
+		if containsID(issues, seed.epic) {
+			t.Errorf("epic %s has children and should not appear with --no-children, got %v", seed.epic, listIssueIDs(issues))
+		}
+		if !containsID(issues, seed.childTaskA) || !containsID(issues, seed.childTaskB) {
+			t.Errorf("childless children should stay with --no-children, got %v", listIssueIDs(issues))
+		}
+	})
+
+	t.Run("no_parent_no_children", func(t *testing.T) {
+		issues := bdListJSON(t, bd, dir, "--no-parent", "--no-children", "--limit", "0")
+		for _, id := range []string{seed.epic, seed.childTaskA, seed.childTaskB} {
+			if containsID(issues, id) {
+				t.Errorf("%s is part of a hierarchy and should not appear with --no-parent --no-children, got %v", id, listIssueIDs(issues))
+			}
+		}
+	})
+
+	t.Run("parent_no_children", func(t *testing.T) {
+		issues := bdListJSON(t, bd, dir, "--parent", seed.epic, "--no-children", "--limit", "0")
+		if !containsID(issues, seed.childTaskA) || !containsID(issues, seed.childTaskB) {
+			t.Errorf("--parent --no-children should list the epic's childless children, got %v", listIssueIDs(issues))
+		}
+		if containsID(issues, seed.epic) {
+			t.Errorf("the parent itself should not appear, got %v", listIssueIDs(issues))
+		}
+	})
+
 	t.Run("tree_parent", func(t *testing.T) {
 		// --tree --parent shows hierarchical display
 		out := bdList(t, bd, dir, "--tree", "--parent", seed.epic)

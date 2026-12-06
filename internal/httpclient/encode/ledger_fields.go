@@ -125,6 +125,8 @@ func listRequestRows() []Row {
 				"Routing it there would have to decide, silently, which of this request's fields survive the crossing — so v1 refuses and the retirement path is an explicit route in the store, not a re-encode here"),
 		listRefusal("IncludeComments", "hydrating every row's comment bodies refuses",
 			noWireList+". listIssues documents `comments` as always absent on its rows; a caller that needs an issue's comments reads getIssue with include_comments, one issue at a time"),
+		listRefusal("NoChildren", "excluding parent issues refuses",
+			"listIssues publishes no no_children parameter, and a client that dropped it would answer with the parents it was asked to leave out. `bd list --no-children` therefore works against the local store and a proxied server, and refuses over http until the wire publishes the parameter behind a behavior token of its own"),
 		listRefusal("Offset", "a non-zero Offset refuses",
 			noWireList+". The portable page is the keyset position, which the pager walks (D8 row 1); the store-backed role refuses a non-zero Offset itself"),
 	}
@@ -349,7 +351,7 @@ var parentWalkRefusals = []string{
 	"UpdatedAfter", "UpdatedBefore", "ClosedAfter", "ClosedBefore", "StartedAfter", "StartedBefore",
 	"AfterCreatedAt", "AfterID", "AfterPriority",
 	"EmptyDescription", "NoAssignee", "NoLabels", "PriorityMin", "PriorityMax",
-	"SourceRepo", "EphemeralTier", "IsBlocked", "NoParent", "MolType", "WispType",
+	"SourceRepo", "EphemeralTier", "IsBlocked", "NoParent", "NoChildren", "MolType", "WispType",
 	"Deferred", "DeferAfter", "DeferBefore", "DueAfter", "DueBefore", "Overdue",
 	"IncludeDependencies", "NoIDShrink", "Offset", "Lite",
 }
@@ -371,7 +373,7 @@ var issueFilterBridgeRefusals = []string{
 	"AfterCreatedAt", "AfterID", "AfterPriority",
 	"EmptyDescription", "NoAssignee", "NoLabels", "PriorityMin", "PriorityMax",
 	"SourceRepo", "Ephemeral", "EphemeralTier", "Pinned", "IsBlocked", "IsTemplate",
-	"NoParent", "MolType", "WispType", "ExcludeStatus", "ExcludeTypes",
+	"NoParent", "NoChildren", "MolType", "WispType", "ExcludeStatus", "ExcludeTypes",
 	"Deferred", "DeferAfter", "DeferBefore", "DueAfter", "DueBefore", "Overdue",
 	"MetadataFields", "HasMetadataKey",
 	"IncludeDependencies", "SkipLabels", "SkipCounts", "SkipWisps", "NoIDShrink",

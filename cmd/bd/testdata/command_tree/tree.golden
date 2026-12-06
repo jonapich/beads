@@ -4634,6 +4634,7 @@ bd list
   flag --metadata-field type=stringArray default="[]" usage="Filter by metadata field (key=value, repeatable)"
   flag --mol-type type=string default="" usage="Filter by molecule type: swarm, patrol, or work"
   flag --no-assignee type=bool default="false" usage="Filter issues with no assignee"
+  flag --no-children type=bool default="false" usage="Exclude parent issues, those with at least one child of any status (combine with --no-parent for standalone issues)"
   flag --no-labels type=bool default="false" usage="Filter issues with no labels"
   flag --no-pager type=bool default="false" usage="Disable pager output"
   flag --no-parent type=bool default="false" usage="Exclude child issues (show only top-level issues)"
