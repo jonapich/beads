@@ -1138,6 +1138,9 @@ bd update <id> --claim  # Claim it
 	if n := primePendingApprovalCount(); n > 0 {
 		_, _ = fmt.Fprintf(w, "\n**Approval:** %d bead(s) await the user's approval. Don't start them; the user approves with `bd approval <id> --approve` or in bv's agent desk.\n", n)
 	}
+	if n := primeChangesRequestedCount(); n > 0 {
+		_, _ = fmt.Fprintf(w, "\n**Approval changes:** %d bead(s) came back from the user with requested changes (`bd list --approval changes_requested`). For each: read `bd comments <id> --kind user --last`, edit the bead to match, then `bd approval <id> --request` to put it back in the user's queue. Don't start them.\n", n)
+	}
 	if n := primePendingSignoffCount(); n > 0 {
 		_, _ = fmt.Fprintf(w, "\n**Sign-off:** %d closed issue(s) await the user's sign-off. Remind the user; they review with `bd list --signoff pending` and `bd signoff <id>`.\n", n)
 	}

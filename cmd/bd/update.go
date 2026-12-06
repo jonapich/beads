@@ -547,7 +547,7 @@ pointless).`,
 					continue
 				}
 				if claimFlag {
-					if refusal := approvalClaimRefusal(id, labels); refusal != nil {
+					if refusal := approvalClaimRefusalFor(id, labels, issue.Metadata); refusal != nil {
 						fmt.Fprintf(os.Stderr, "Error claiming %s: %s\n", id, remedy.PrintedMessage(refusal))
 						recordFailure(id, refusal.Error())
 						closeIfUnmutated(result)

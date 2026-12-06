@@ -9,7 +9,9 @@ package main
 //	bd approval <id>                      show the state
 //	bd approval <id>... --approve [--note "..."]
 //	bd approval <id>... --reject [--note "reason"]   close it as rejected
-//	bd approval <id>... --request         mark an open bead pending
+//	bd approval <id>... --revise --note "what to change"   send it back to the agent
+//	bd approval <id>... --request         mark an open bead pending (also: put a
+//	                                      revised bead back in the user's queue)
 //	bd create ... --approved              create already approved (see below)
 //	bd list --approval pending
 //
@@ -58,6 +60,11 @@ const (
 	approvalApproved = "approved"
 	approvalRejected = "rejected"
 
+	// approvalChangesRequested: the user sent the bead back to the agent with a
+	// note. It stays open, keeps the needs-approval label and is out of bd ready
+	// and --claim like a pending one; the agent revises it and runs --request.
+	approvalChangesRequested = "changes_requested"
+
 	labelNeedsApproval = "needs-approval"
 
 	cfgApprovalRequired = "approval.required"
@@ -70,7 +77,13 @@ const (
 	approvedFlagUsage = "With config approval.required: create the issue already approved (skips the needs-approval stamp); use only when the user asked for this exact issue in their own words. Ignored when approval.required is off"
 )
 
-var approvalStates = []string{approvalPending, approvalApproved, approvalRejected}
+var approvalStates = []string{approvalPending, approvalApproved, approvalRejected, approvalChangesRequested}
+
+// approvalHeld reports whether the state keeps the bead behind the gate (not
+// approved, not claimable): pending, or sent back for changes.
+func approvalHeld(state string) bool {
+	return state == approvalPending || state == approvalChangesRequested
+}
 
 // approvalState returns the bead's approval state ("" when none).
 func approvalState(meta json.RawMessage) string {
@@ -101,7 +114,7 @@ func approvalPatch(state, note string, now time.Time) issueops.IssuePatch {
 	} else {
 		patch.Metadata.Unset = append(patch.Metadata.Unset, metaApprovalNote)
 	}
-	if state == approvalPending {
+	if approvalHeld(state) {
 		patch.Labels.Add = []string{labelNeedsApproval}
 	} else {
 		patch.Labels.Remove = []string{labelNeedsApproval}
@@ -208,16 +221,27 @@ func approvalClaimRefusal(id string, labels []string) error {
 	return fmt.Errorf("%s awaits the user's approval (bd approval %s --approve); it can't be claimed yet%s", id, idArg, idNote)
 }
 
+// approvalClaimRefusalFor is approvalClaimRefusal with the bead's metadata at
+// hand: a bead the user sent back for changes gets a refusal that says so and
+// names the way out. Any other bead gets approvalClaimRefusal's answer.
+func approvalClaimRefusalFor(id string, labels []string, meta json.RawMessage) error {
+	if containsString(labels, labelNeedsApproval) && approvalState(meta) == approvalChangesRequested {
+		idArg, idNote := remedy.CommandArg(runtime.GOOS, id, "<issue-id>")
+		return fmt.Errorf("%s has changes requested by the user (bd comments %s --kind user --last): revise it, then bd approval %s --request; it can't be claimed yet%s", id, idArg, idArg, idNote)
+	}
+	return approvalClaimRefusal(id, labels)
+}
+
 // ---------------------------------------------------------------------------
 // Display
 
 // formatApprovalBlock renders the APPROVAL line bd show prints near the top of
-// a pending or rejected bead. Empty for any other state.
+// a pending, changes-requested or rejected bead. Empty for any other state.
 func formatApprovalBlock(issue *types.Issue) string {
 	switch state := approvalState(issue.Metadata); state {
 	case approvalPending:
 		return fmt.Sprintf("\n%s %s\n", ui.RenderBold("APPROVAL:"), state)
-	case approvalRejected:
+	case approvalRejected, approvalChangesRequested:
 		if note := approvalNote(issue.Metadata); note != "" {
 			return fmt.Sprintf("\n%s %s (%s)\n", ui.RenderBold("APPROVAL:"), state, note)
 		}
@@ -266,10 +290,17 @@ func primeIssueReader(ctx context.Context) (issueops.Reader, func(), error) {
 	return rd, func() { _ = p.Close(ctx) }, nil
 }
 
-// primePendingApprovalCount counts the open beads awaiting approval for bd
-// prime, best effort: any failure to reach the store reads as zero, so prime
-// never fails or stalls a session start over it.
-func primePendingApprovalCount() int {
+// primePendingApprovalCount counts the open beads awaiting approval for bd prime.
+func primePendingApprovalCount() int { return primeApprovalCount(approvalPending) }
+
+// primeChangesRequestedCount counts the open beads the user sent back for
+// changes, for bd prime.
+func primeChangesRequestedCount() int { return primeApprovalCount(approvalChangesRequested) }
+
+// primeApprovalCount counts the open beads in one approval state for bd prime,
+// best effort: any failure to reach the store reads as zero, so prime never
+// fails or stalls a session start over it.
+func primeApprovalCount(state string) int {
 	ctx := context.Background()
 	if timeout := primeStoreTimeout(); timeout > 0 {
 		var cancel context.CancelFunc
@@ -284,7 +315,7 @@ func primePendingApprovalCount() int {
 	limit := 0
 	page, err := rd.List(ctx, issueops.ListRequest{
 		Status:         strings.Join([]string{string(types.StatusOpen), string(types.StatusInProgress), string(types.StatusBlocked), string(types.StatusDeferred)}, ","),
-		MetadataFields: map[string]string{metaApproval: approvalPending},
+		MetadataFields: map[string]string{metaApproval: state},
 		Limit:          &limit,
 		SkipCounts:     true,
 	})
@@ -355,7 +386,7 @@ func closeAsRejected(ctx context.Context, id, note string) error {
 	return nil
 }
 
-// approvalResult is one id's outcome of an --approve, --reject or --request.
+// approvalResult is one id's outcome of an --approve, --reject, --revise or --request.
 type approvalResult struct {
 	IssueID  string `json:"issue_id"`
 	Approval string `json:"approval,omitempty"`
@@ -401,6 +432,19 @@ func approvalAct(ctx context.Context, raw, action, note string) approvalResult {
 			return fail("closed, but recording the rejection failed: %v", err)
 		}
 		res.Approval, res.Note = approvalRejected, note
+	case "revise":
+		if d.Status == types.StatusClosed {
+			return fail("%s is closed; --revise applies to open beads", id)
+		}
+		// State first: the gate holds even if the comment fails, and
+		// approval_note keeps the text.
+		if err := applyApprovalState(ctx, id, approvalChangesRequested, note); err != nil {
+			return fail("%v", err)
+		}
+		if err := addCommentAnyRoute(ctx, "approval", id, currentActor(), joinCommentKind(commentKindUser, note)); err != nil {
+			return fail("marked changes_requested, but posting the note as a comment failed: %v (the note is in approval_note)", err)
+		}
+		res.Approval, res.Note = approvalChangesRequested, note
 	case "request":
 		if d.Status == types.StatusClosed {
 			return fail("%s is closed; --request applies to open beads (reopen it first)", id)
@@ -436,6 +480,8 @@ func reportApprovalResults(results []approvalResult) error {
 				fmt.Printf("%s Approved %s\n", ui.RenderPass("✓"), r.IssueID)
 			case r.Approval == approvalRejected:
 				fmt.Printf("%s Rejected %s\n", ui.RenderPass("✓"), r.IssueID)
+			case r.Approval == approvalChangesRequested:
+				fmt.Printf("%s Sent %s back for changes\n", ui.RenderPass("✓"), r.IssueID)
 			default:
 				fmt.Printf("%s %s awaits approval\n", ui.RenderPass("✓"), r.IssueID)
 			}
@@ -491,10 +537,10 @@ func showApproval(d *types.IssueDetails) error {
 }
 
 var approvalCmd = &cobra.Command{
-	Use:     "approval <id>... [--approve | --reject | --request]",
+	Use:     "approval <id>... [--approve | --reject | --revise | --request]",
 	GroupID: "issues",
-	Short:   "Review, approve or reject beads awaiting the user's approval",
-	Long: `Review, approve or reject beads awaiting the user's approval.
+	Short:   "Review, approve, reject or send back beads awaiting the user's approval",
+	Long: `Review, approve, reject or send back beads awaiting the user's approval.
 
 With config approval.required set (bd config set approval.required true), every
 new bead starts pending approval: it carries the needs-approval label, and bd
@@ -504,16 +550,26 @@ are exempt. With no flag, approval prints one bead's state.
 
   --approve           approve it; --note "..." records why
   --reject            close it as rejected; --note "..." is the reason
-  --request           mark an open bead pending (one that predates the toggle)
+  --revise            send it back to the agent; --note "what to change" is required
+  --request           mark an open bead pending (one that predates the toggle, or
+                      one the agent has revised after --revise)
 
---approve, --reject and --request take one or more ids and process them in
+--approve, --reject, --revise and --request take one or more ids and process them in
 order; one failing id does not stop the rest, and the exit code is non-zero if
 any failed. With --json they print one object per id. Reopening a rejected bead
 is the undo; it keeps approval=rejected, so follow it with --approve (ready to
 work) or --request (back to pending).
 
+--revise is "not like this, change X and show me again". The bead stays open,
+keeps the needs-approval label (approval=changes_requested) and is skipped by
+bd ready and bd update --claim, like a pending one. The note is also posted as a
+"bd-kind: user" comment. The agent reads it with bd comments <id> --kind user
+--last, edits the bead, then runs bd approval <id> --request to put it back in
+the user's queue. bd list --approval changes_requested lists what the agents
+must rework.
+
 State lives in metadata (approval, approval_at, approval_by, approval_note); the
-needs-approval label marks the pending ones. The toggle only decides what new
+needs-approval label marks the pending and changes-requested ones. The toggle only decides what new
 beads start as: turning it off leaves the beads already pending pending.
 
 bd create --approved (also on bd q, bd todo add and bd create-form) creates an
@@ -524,7 +580,8 @@ Examples:
   bd list --approval pending
   bd approval bd-123
   bd approval bd-123 bd-124 --approve
-  bd approval bd-125 --reject --note "not now"`,
+  bd approval bd-125 --reject --note "not now"
+  bd approval bd-126 --revise --note "split the API part into its own bead"`,
 	Args:          cobra.MinimumNArgs(1),
 	SilenceUsage:  true,
 	SilenceErrors: true,
@@ -532,27 +589,31 @@ Examples:
 		approve, _ := cmd.Flags().GetBool("approve")
 		reject, _ := cmd.Flags().GetBool("reject")
 		request, _ := cmd.Flags().GetBool("request")
+		revise, _ := cmd.Flags().GetBool("revise")
 		note, _ := cmd.Flags().GetString("note")
 		note = strings.TrimSpace(note)
 		actions := 0
-		for _, b := range []bool{approve, reject, request} {
+		for _, b := range []bool{approve, reject, revise, request} {
 			if b {
 				actions++
 			}
 		}
 		if actions > 1 {
-			return HandleErrorRespectJSON("pass only one of --approve, --reject, --request")
+			return HandleErrorRespectJSON("pass only one of --approve, --reject, --revise, --request")
 		}
 		if request && note != "" {
-			return HandleErrorRespectJSON("--note applies to --approve and --reject")
+			return HandleErrorRespectJSON("--note applies to --approve, --reject and --revise")
+		}
+		if revise && note == "" {
+			return HandleErrorRespectJSON("--revise needs --note \"what to change\"")
 		}
 		if actions == 0 && note != "" {
-			return HandleErrorRespectJSON("--note needs --approve or --reject")
+			return HandleErrorRespectJSON("--note needs --approve, --reject or --revise")
 		}
 		ctx := rootCtx
 		if actions == 0 {
 			if len(args) != 1 {
-				return HandleErrorRespectJSON("approval shows one bead at a time; pass --approve, --reject or --request to act on several")
+				return HandleErrorRespectJSON("approval shows one bead at a time; pass --approve, --reject, --revise or --request to act on several")
 			}
 			id, err := resolveLabelTarget(ctx, args[0])
 			if err != nil {
@@ -574,6 +635,8 @@ Examples:
 		switch {
 		case reject:
 			action = "reject"
+		case revise:
+			action = "revise"
 		case request:
 			action = "request"
 		}
@@ -588,8 +651,9 @@ Examples:
 func init() {
 	approvalCmd.Flags().Bool("approve", false, "Approve the bead(s)")
 	approvalCmd.Flags().Bool("reject", false, "Close the bead(s) as rejected (the reason is --note)")
+	approvalCmd.Flags().Bool("revise", false, "Send bead(s) back to the agent with requested changes (needs --note; the note is also posted as a 'bd-kind: user' comment)")
 	approvalCmd.Flags().Bool("request", false, "Mark open bead(s) as awaiting approval")
-	approvalCmd.Flags().String("note", "", "With --approve: a note recorded as approval_note. With --reject: the reason")
+	approvalCmd.Flags().String("note", "", "With --approve: a note recorded as approval_note. With --reject: the reason. With --revise: what to change (required)")
 	approvalCmd.ValidArgsFunction = issueIDCompletion
 	rootCmd.AddCommand(approvalCmd)
 }

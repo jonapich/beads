@@ -265,13 +265,13 @@ bd ado sync
   flag --types type=string default="" usage="Filter to work item types, comma-separated (e.g., \"Bug,Task,User Story\")"
 
 bd approval
-  use: "approval <id>... [--approve | --reject | --request]"
-  short: "Review, approve or reject beads awaiting the user's approval"
+  use: "approval <id>... [--approve | --reject | --revise | --request]"
+  short: "Review, approve, reject or send back beads awaiting the user's approval"
   group: "issues"
   hidden: false
   runnable: true
   long:
-    | Review, approve or reject beads awaiting the user's approval.
+    | Review, approve, reject or send back beads awaiting the user's approval.
     |
     | With config approval.required set (bd config set approval.required true), every
     | new bead starts pending approval: it carries the needs-approval label, and bd
@@ -281,16 +281,26 @@ bd approval
     |
     |   --approve           approve it; --note "..." records why
     |   --reject            close it as rejected; --note "..." is the reason
-    |   --request           mark an open bead pending (one that predates the toggle)
+    |   --revise            send it back to the agent; --note "what to change" is required
+    |   --request           mark an open bead pending (one that predates the toggle, or
+    |                       one the agent has revised after --revise)
     |
-    | --approve, --reject and --request take one or more ids and process them in
+    | --approve, --reject, --revise and --request take one or more ids and process them in
     | order; one failing id does not stop the rest, and the exit code is non-zero if
     | any failed. With --json they print one object per id. Reopening a rejected bead
     | is the undo; it keeps approval=rejected, so follow it with --approve (ready to
     | work) or --request (back to pending).
     |
+    | --revise is "not like this, change X and show me again". The bead stays open,
+    | keeps the needs-approval label (approval=changes_requested) and is skipped by
+    | bd ready and bd update --claim, like a pending one. The note is also posted as a
+    | "bd-kind: user" comment. The agent reads it with bd comments <id> --kind user
+    | --last, edits the bead, then runs bd approval <id> --request to put it back in
+    | the user's queue. bd list --approval changes_requested lists what the agents
+    | must rework.
+    |
     | State lives in metadata (approval, approval_at, approval_by, approval_note); the
-    | needs-approval label marks the pending ones. The toggle only decides what new
+    | needs-approval label marks the pending and changes-requested ones. The toggle only decides what new
     | beads start as: turning it off leaves the beads already pending pending.
     |
     | bd create --approved (also on bd q, bd todo add and bd create-form) creates an
@@ -302,10 +312,12 @@ bd approval
     |   bd approval bd-123
     |   bd approval bd-123 bd-124 --approve
     |   bd approval bd-125 --reject --note "not now"
+    |   bd approval bd-126 --revise --note "split the API part into its own bead"
   flag --approve type=bool default="false" usage="Approve the bead(s)"
-  flag --note type=string default="" usage="With --approve: a note recorded as approval_note. With --reject: the reason"
+  flag --note type=string default="" usage="With --approve: a note recorded as approval_note. With --reject: the reason. With --revise: what to change (required)"
   flag --reject type=bool default="false" usage="Close the bead(s) as rejected (the reason is --note)"
   flag --request type=bool default="false" usage="Mark open bead(s) as awaiting approval"
+  flag --revise type=bool default="false" usage="Send bead(s) back to the agent with requested changes (needs --note; the note is also posted as a 'bd-kind: user' comment)"
 
 bd assign
   use: "assign <id> <name>"
@@ -4593,7 +4605,7 @@ bd list
   hidden: false
   runnable: true
   flag --all type=bool default="false" usage="Show all issues including closed (overrides default filter)"
-  flag --approval type=string default="" usage="Filter by approval state: pending, approved, rejected (see bd approval)"
+  flag --approval type=string default="" usage="Filter by approval state: pending, changes_requested, approved, rejected (see bd approval)"
   flag --assignee -a type=string default="" usage="Filter by assignee"
   flag --awaiting-user type=bool default="false" usage="Open issues labelled with any of config awaiting_user.labels (default needs-decision, needs-spec, needs-design, needs-playtest); issues with a mock, artifact or capture link sort first, issues waiting on an artifact (bd update --wait-on) last"
   flag --brief type=bool default="false" usage="Omit the free-form text (description, design, acceptance criteria, notes, payload, waiters) from each row. Filters that read those fields, such as --desc-contains, still select on them. An omitted field is indistinguishable from an empty one in --json; fetch a whole issue with bd show."

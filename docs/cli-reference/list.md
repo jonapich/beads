@@ -17,7 +17,7 @@ bd list [flags]
 
 ```
       --all                          Show all issues including closed (overrides default filter)
-      --approval string              Filter by approval state: pending, approved, rejected (see bd approval)
+      --approval string              Filter by approval state: pending, changes_requested, approved, rejected (see bd approval)
   -a, --assignee string              Filter by assignee
       --awaiting-user                Open issues labelled with any of config awaiting_user.labels (default needs-decision, needs-spec, needs-design, needs-playtest); issues with a mock, artifact or capture link sort first, issues waiting on an artifact (bd update --wait-on) last
       --brief                        Omit the free-form text (description, design, acceptance criteria, notes, payload, waiters) from each row. Filters that read those fields, such as --desc-contains, still select on them. An omitted field is indistinguishable from an empty one in --json; fetch a whole issue with bd show.

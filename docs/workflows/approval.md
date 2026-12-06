@@ -56,10 +56,11 @@ bd list --approval pending                 # what waits for you
 bd approval bd-a1b2                        # one bead's state
 bd approval bd-a1b2 bd-c3d4 --approve --note "go ahead"
 bd approval bd-e5f6 --reject --note "not now"
+bd approval bd-7c7c --revise --note "split the API part into its own bead"
 bd approval bd-0a0a --request              # mark an open bead pending
 ```
 
-`--approve`, `--reject` and `--request` take one or more ids and process them
+`--approve`, `--reject`, `--revise` and `--request` take one or more ids and process them
 in order. One failing id does not stop the rest, and the exit code is non-zero
 if any failed. With `--json` they print one object per id:
 `{"issue_id", "approval", "note", "error"}`. Pass one action per call.
@@ -73,10 +74,32 @@ printing the `APPROVAL:` line), so follow it with
 back to pending. `--request` is also for beads that predate the toggle: it
 marks an open bead pending.
 
-`bd show` prints an `APPROVAL:` line for a pending or rejected bead, and
+`bd show` prints an `APPROVAL:` line for a pending, changes-requested or rejected bead, and
 `bd show --context` carries the state. `bd prime` tells the next session how
 many beads wait for approval, and, with the toggle on, that new beads start
 pending.
+
+## Sending a bead back
+
+When you want the bead changed before you approve it, send it back instead of
+rejecting it:
+
+```bash
+bd approval bd-7c7c --revise --note "split the API part into its own bead"
+```
+
+`--revise` needs `--note`, and works on any open bead. The bead stays open and
+keeps the `needs-approval` label, so `bd ready` and `bd update --claim` skip it
+as they skip a pending one. It records `approval=changes_requested`, and the
+note goes in two places: `approval_note`, and a `bd-kind: user` comment written
+as you, so the agent finds it with `bd comments <id> --kind user --last`.
+
+`bd list --approval changes_requested` lists what the agents must rework, and
+`bd prime` counts those beads next to the pending ones and tells the agent what
+to do: read your note, edit the bead to match, then run
+`bd approval <id> --request`. That puts it back to pending, in your queue.
+Nothing returns it automatically, so an agent can make several edits first. You
+can send it back again, approve it or reject it from either state.
 
 ## What the gate does
 
@@ -86,7 +109,8 @@ The `needs-approval` label is the gate, not the toggle:
   after you turn the toggle off. Beads already pending stay pending until you
   approve them.
 - `bd update <id> --claim` refuses such a bead and writes nothing. Other
-  edits go through.
+  edits go through. For a bead you sent back, the refusal says so and names
+  `bd approval <id> --request`.
 
 The gate lives in the `bd` command line. It does not stop an agent that talks
 to `bd serve` directly.
@@ -95,9 +119,9 @@ to `bd serve` directly.
 
 | Metadata key | Value |
 |---|---|
-| `approval` | `pending`, `approved` or `rejected` |
+| `approval` | `pending`, `changes_requested`, `approved` or `rejected` |
 | `approval_at`, `approval_by` | when and by whom the state was last set |
-| `approval_note` | the approval note, or the rejection reason |
+| `approval_note` | the approval note, the rejection reason, or what to change |
 
-The `needs-approval` label is added while a bead is pending and removed when it
-is decided, so label-based views see the same set.
+The `needs-approval` label is added while a bead is pending or sent back for
+changes and removed when it is decided, so label-based views see the same set.

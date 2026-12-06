@@ -37,7 +37,7 @@ func registerListAgentFlags(cmd *cobra.Command) {
 	cmd.Flags().String("has-link", "", "Filter to issues with at least one typed link of this kind (see bd link add)")
 	cmd.Flags().Bool("awaiting-user", false, "Open issues labelled with any of config awaiting_user.labels (default needs-decision, needs-spec, needs-design, needs-playtest); issues with a mock, artifact or capture link sort first, issues waiting on an artifact (bd update --wait-on) last")
 	cmd.Flags().String("signoff", "", "Filter closed issues by sign-off state: pending, approved, disputed, handed_off, waived (see bd signoff)")
-	cmd.Flags().String("approval", "", "Filter by approval state: pending, approved, rejected (see bd approval)")
+	cmd.Flags().String("approval", "", "Filter by approval state: pending, changes_requested, approved, rejected (see bd approval)")
 	cmd.Flags().String("stale-claims", "", "In-progress issues whose claim looks abandoned: lease expired more than this long ago, or no lease and no heartbeat/update for this long (e.g. 30m, 2h)")
 }
 

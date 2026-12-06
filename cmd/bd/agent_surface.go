@@ -53,6 +53,9 @@ const (
 
 	// commentKindHeader starts the first line of a kinded comment's text.
 	commentKindHeader = "bd-kind: "
+
+	// commentKindUser marks a comment that carries the user's own words.
+	commentKindUser = "user"
 )
 
 // Config keys (yaml-only, see config.YamlOnlyKeys).

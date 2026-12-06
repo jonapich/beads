@@ -214,6 +214,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `bd list --approval pending|approved|rejected` filters on it, `bd show`
     prints an `APPROVAL:` line for pending and rejected beads, and `bd prime`
     counts the pending ones.
+  - `bd approval <id>... --revise --note "what to change"` sends a bead back
+    to the agent instead of approving or rejecting it. The bead stays open and
+    keeps `needs-approval` (so `bd ready` and `--claim` skip it, with a claim
+    refusal that names the way out), records `approval=changes_requested`, and
+    posts the note as a `bd-kind: user` comment as well as `approval_note`.
+    `bd list --approval changes_requested` lists what the agents must rework,
+    `bd prime` counts them and tells the agent to revise the bead and run
+    `bd approval <id> --request`, which puts it back to pending.
 
 - **`arrival_seq`, a commit-ordered create sequence on wisp-plane rows.**
   While a workspace journals, every `ephemeral` or `no_history` bead it creates

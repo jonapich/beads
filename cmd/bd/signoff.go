@@ -262,7 +262,7 @@ func applySignoffState(ctx context.Context, id, state, note, followup, resolvedB
 
 // addCommentAnyRoute appends one comment through the Commenter role on
 // whichever route this invocation is on.
-func addCommentAnyRoute(ctx context.Context, id, author, text string) error {
+func addCommentAnyRoute(ctx context.Context, command, id, author, text string) error {
 	if usesProxiedServer() {
 		commenter, err := proxiedCommenter()
 		if err != nil {
@@ -276,7 +276,7 @@ func addCommentAnyRoute(ctx context.Context, id, author, text string) error {
 	}
 	commandDidWrite.Store(true)
 	return commitPendingIfEmbedded(ctx, store, currentActor(), doltAutoCommitParams{
-		Command:  "signoff",
+		Command:  command,
 		IssueIDs: []string{id},
 	})
 }
@@ -428,7 +428,7 @@ func planCloseSignoff(ctx context.Context, cmd *cobra.Command, args []string) (*
 		}
 	}
 	if plan.summary != "" && len(plan.items) == 1 {
-		if err := addCommentAnyRoute(ctx, plan.items[0].id, currentActor(), joinCommentKind(commentKindSignoff, plan.summary)); err != nil {
+		if err := addCommentAnyRoute(ctx, "signoff", plan.items[0].id, currentActor(), joinCommentKind(commentKindSignoff, plan.summary)); err != nil {
 			return nil, fmt.Errorf("adding sign-off summary to %s: %w", plan.items[0].id, err)
 		}
 	}
@@ -571,7 +571,7 @@ Examples:
 				return HandleErrorRespectJSON("signoff: creating the follow-up for %s: %v", id, err)
 			}
 			text := fmt.Sprintf("Sign-off disputed: %s (follow-up %s)", strings.TrimSpace(dispute), followup)
-			if err := addCommentAnyRoute(ctx, id, currentActor(), text); err != nil {
+			if err := addCommentAnyRoute(ctx, "signoff", id, currentActor(), text); err != nil {
 				return HandleErrorRespectJSON("signoff: commenting on %s: %v", id, err)
 			}
 			// The follow-up carries the dispute from here on: hand the sign-off to it
@@ -703,7 +703,7 @@ func runSignoffHandOff(ctx context.Context, rd issueops.Reader, d *types.IssueDe
 	// A resolver still awaiting the user's approval can be rejected, which closes
 	// it with no sign-off to carry; bd close would then refuse that close for the
 	// source it carries. Name a bead the user already approved, or approve it first.
-	if approvalState(rdet.Metadata) == approvalPending {
+	if approvalHeld(approvalState(rdet.Metadata)) {
 		idArg, idNote := remedy.CommandArg(runtime.GOOS, resolver, "<issue-id>")
 		return HandleErrorRespectJSON("hand-off target %s is still awaiting your approval; rejecting it would leave %s's sign-off with nothing to close it: approve it first (bd approval %s --approve) or name another issue%s", resolver, id, idArg, idNote)
 	}
@@ -736,7 +736,7 @@ func runSignoffHandOff(ctx context.Context, rd issueops.Reader, d *types.IssueDe
 			return HandleErrorRespectJSON("signoff: linking %s to %s: %v", resolver, id, err)
 		}
 	}
-	if err := addCommentAnyRoute(ctx, id, currentActor(), fmt.Sprintf("Sign-off handed off to %s", resolver)); err != nil {
+	if err := addCommentAnyRoute(ctx, "signoff", id, currentActor(), fmt.Sprintf("Sign-off handed off to %s", resolver)); err != nil {
 		return HandleErrorRespectJSON("signoff: commenting on %s: %v", id, err)
 	}
 	note := metadataStringOf(d.Metadata, metaSignoffNote)

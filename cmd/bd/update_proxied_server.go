@@ -224,7 +224,7 @@ func proxiedUpdateTarget(ctx context.Context, id string, in *updateInput) (*type
 	// A bead awaiting the user's approval can't be claimed yet. Only the claim
 	// is gated; other edits go through. Nothing is written.
 	if in.claim {
-		if refusal := approvalClaimRefusal(id, details.Labels); refusal != nil {
+		if refusal := approvalClaimRefusalFor(id, details.Labels, details.Metadata); refusal != nil {
 			fmt.Fprintf(os.Stderr, "Error claiming %s: %s\n", id, remedy.PrintedMessage(refusal))
 			return nil, &updateIDFailure{ID: id, Error: refusal.Error()}, nil
 		}
