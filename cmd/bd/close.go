@@ -48,7 +48,11 @@ work. A root that would refuse its own close (an open blocker, a pin, another
 assignee) stays open with a warning, and the step's close stands. Under
 --json, the step's entry names the closed root (auto_closed_molecule) or the
 refusal (molecule_auto_close_refusal). --continue claims the next ready step
-in the molecule for you; add --no-auto to only show it.`,
+in the molecule for you; add --no-auto to only show it.
+
+A parent whose closed children still await the user's sign-off (pending or
+disputed) stays open until they are approved or handed off; --force closes it
+anyway with a warning.`,
 	// Refuse a missing ID in argument validation, before root's
 	// PersistentPreRunE can open the store, migrate, or auto-import
 	// (bd-m00pb); see updateCmd for the full rationale.
@@ -535,7 +539,7 @@ func init() {
 	closeCmd.Flags().String("comment", "", "Alias for --reason")
 	_ = closeCmd.Flags().MarkHidden("comment") // Hidden alias for agent/CLI ergonomics
 	closeCmd.Flags().String("reason-file", "", "Read close reason from file (use - for stdin)")
-	closeCmd.Flags().BoolP("force", "f", false, "Force close pinned issues or unsatisfied gates")
+	closeCmd.Flags().BoolP("force", "f", false, "Force close pinned issues, unsatisfied gates, open children, or children awaiting sign-off")
 	closeCmd.Flags().Bool("continue", false, "Auto-advance to next step in molecule")
 	closeCmd.Flags().Bool("no-auto", false, "With --continue, show next step but don't claim it")
 	closeCmd.Flags().Bool("suggest-next", false, "Show newly unblocked issues after closing")

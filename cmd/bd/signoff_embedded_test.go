@@ -573,7 +573,8 @@ func TestEmbeddedSignoffDisputePlacement(t *testing.T) {
 	mid := bdCreate(t, bd, dir, "Mid", "--type", "task", "--parent", e.ID)
 	leaf := bdCreate(t, bd, dir, "Leaf", "--type", "task", "--parent", mid.ID)
 	ok("close", leaf.ID, "--signoff-file", summary)
-	ok("close", mid.ID)
+	// mid holds a pending child, so closing it needs --force (beads-9y5).
+	ok("close", mid.ID, "--force")
 	fu2 := dispute(leaf.ID)
 	if !strings.HasPrefix(fu2, e.ID+".") || strings.HasPrefix(fu2, mid.ID+".") {
 		t.Errorf("dispute id %q should be a direct child of %s, not of the closed %s", fu2, e.ID, mid.ID)
@@ -586,7 +587,8 @@ func TestEmbeddedSignoffDisputePlacement(t *testing.T) {
 	e2 := bdCreate(t, bd, dir, "Done epic", "--type", "epic")
 	c := bdCreate(t, bd, dir, "Done child", "--type", "task", "--parent", e2.ID)
 	ok("close", c.ID, "--signoff-file", summary)
-	ok("close", e2.ID)
+	// e2 holds a pending child, so closing it needs --force (beads-9y5).
+	ok("close", e2.ID, "--force")
 	fu3 := dispute(c.ID)
 	if strings.Contains(fu3, ".") || strings.Contains(depEdges(fu3), "parent-child") {
 		t.Errorf("dispute %q of a bead with only closed ancestors should have no parent: %s", fu3, depEdges(fu3))
@@ -601,5 +603,201 @@ func TestEmbeddedSignoffDisputePlacement(t *testing.T) {
 	fu4 := dispute(solo.ID)
 	if strings.Contains(fu4, ".") || strings.Contains(depEdges(fu4), "parent-child") {
 		t.Errorf("dispute %q of a parentless bead should have no parent: %s", fu4, depEdges(fu4))
+	}
+}
+
+// TestEmbeddedSignoffCloseGate covers the close gate (beads-9y5): a parent does
+// not close while a closed child's sign-off is pending or disputed, --force
+// closes it with a warning, and settled children (approved, handed_off, waived,
+// none) hold nothing. bd epic close-eligible skips a held epic.
+func TestEmbeddedSignoffCloseGate(t *testing.T) {
+	if os.Getenv("BEADS_TEST_EMBEDDED_DOLT") != "1" {
+		t.Skip("set BEADS_TEST_EMBEDDED_DOLT=1 to run embedded dolt integration tests")
+	}
+	t.Parallel()
+
+	bd := buildEmbeddedBD(t)
+	dir, _, _ := bdInit(t, bd, "--prefix", "cg")
+
+	run := func(args ...string) (string, string, error) {
+		cmd := exec.Command(bd, args...)
+		cmd.Dir = dir
+		cmd.Env = bdEnv(dir)
+		stdout, stderr, err := runCommandBuffers(t, cmd)
+		return stdout.String(), stderr.String(), err
+	}
+	ok := func(args ...string) string {
+		t.Helper()
+		out, errOut, err := run(args...)
+		if err != nil {
+			t.Fatalf("bd %s failed: %v\nstdout:\n%s\nstderr:\n%s", strings.Join(args, " "), err, out, errOut)
+		}
+		return out
+	}
+	fails := func(args ...string) string {
+		t.Helper()
+		out, errOut, err := run(args...)
+		if err == nil {
+			t.Fatalf("bd %s succeeded, want failure\nstdout:\n%s", strings.Join(args, " "), out)
+		}
+		return out + errOut
+	}
+	status := func(id string) string {
+		t.Helper()
+		return strings.TrimSpace(ok("show", id, "--field", "status"))
+	}
+	summary := filepath.Join(t.TempDir(), "summary.json")
+	if err := os.WriteFile(summary, []byte(`{"what_changed":"x","calls_made":["y"],"removed_or_renamed":[],"where_to_see":"z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// epicWith makes an open epic with one child (a task) and settles that child
+	// as setup says: closed, then given a sign-off state.
+	epicWith := func(title string, setup func(child string)) (epic, child string) {
+		t.Helper()
+		epic = bdCreate(t, bd, dir, title, "--type", "epic").ID
+		child = bdCreate(t, bd, dir, title+" child", "--type", "task", "--parent", epic).ID
+		setup(child)
+		if status(child) != "closed" {
+			t.Fatalf("setup left %s %s, want closed", child, status(child))
+		}
+		return epic, child
+	}
+	pending := func(c string) { ok("close", c, "--signoff-file", summary) }
+
+	// A pending child holds the epic: refused, the child is named, nothing closes.
+	held, child := epicWith("Held epic", pending)
+	out := fails("close", held)
+	for _, want := range []string{"cannot close " + held, child + " pending", "await the user's sign-off", "--force"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("refusal lacks %q:\n%s", want, out)
+		}
+	}
+	if status(held) == "closed" {
+		t.Fatal("refused close still closed the epic")
+	}
+	// A refused close with --signoff-file leaves no summary comment behind.
+	fails("close", held, "--signoff-file", summary)
+	if comments := ok("comments", held); strings.Contains(comments, "what_changed") {
+		t.Errorf("a refused close left its --signoff-file summary on %s:\n%s", held, comments)
+	}
+	// The last-touched fallback is gated too (interactive-only; forced on here).
+	ok("show", held)
+	lastCmd := exec.Command(bd, "close")
+	lastCmd.Dir = dir
+	lastCmd.Env = append(bdEnv(dir), "BD_LAST_TOUCHED_FALLBACK=1")
+	lastOut, lastErr, lastRunErr := runCommandBuffers(t, lastCmd)
+	if lastRunErr == nil || !strings.Contains(lastOut.String()+lastErr.String(), "cannot close "+held) {
+		t.Errorf("bd close with the last-touched fallback skipped the gate: %v\n%s%s", lastRunErr, lastOut.String(), lastErr.String())
+	}
+	if status(held) == "closed" {
+		t.Fatal("last-touched close closed the held epic")
+	}
+	// --json keeps the refusal readable by an agent too.
+	if out := fails("close", held, "--json"); !strings.Contains(out, child) {
+		t.Errorf("--json refusal does not name the child:\n%s", out)
+	}
+
+	// --force closes it, with a warning naming the child on stderr.
+	_, errOut, err := run("close", held, "--force")
+	if err != nil {
+		t.Fatalf("bd close --force: %v\n%s", err, errOut)
+	}
+	if !strings.Contains(errOut, "warning: closing "+held) || !strings.Contains(errOut, child) || !strings.Contains(errOut, "awaiting sign-off") {
+		t.Errorf("--force warning missing or incomplete:\n%s", errOut)
+	}
+	if status(held) != "closed" {
+		t.Errorf("forced close left the epic %s", status(held))
+	}
+	// Closing it again changes nothing and is not refused.
+	ok("close", held)
+
+	// A disputed child (older or hand-written data) holds it too.
+	disputedEpic, disputedChild := epicWith("Disputed epic", func(c string) {
+		ok("close", c)
+		ok("update", c, "--set-metadata", "signoff=disputed")
+	})
+	if out := fails("close", disputedEpic); !strings.Contains(out, disputedChild+" disputed") {
+		t.Errorf("disputed child not named:\n%s", out)
+	}
+
+	// Settled children hold nothing.
+	for name, setup := range map[string]func(string){
+		"approved": func(c string) { pending(c); ok("signoff", c, "--approve") },
+		"handed_off": func(c string) {
+			ok("close", c)
+			ok("update", c, "--set-metadata", "signoff=handed_off")
+		},
+		"waived":   func(c string) { ok("close", c, "--no-signoff", "chore") },
+		"no state": func(c string) { ok("close", c) },
+	} {
+		e, _ := epicWith("Settled "+name, setup)
+		if out, errOut, err := run("close", e); err != nil {
+			t.Errorf("%s child held its epic: %v\n%s%s", name, err, out, errOut)
+		}
+		if status(e) != "closed" {
+			t.Errorf("epic with a %s child is %s, want closed", name, status(e))
+		}
+	}
+
+	// Any parent is gated, not only an epic: a task with a pending subtask.
+	task := bdCreate(t, bd, dir, "Parent task", "--type", "task").ID
+	sub := bdCreate(t, bd, dir, "Subtask", "--type", "task", "--parent", task).ID
+	pending(sub)
+	if out := fails("close", task); !strings.Contains(out, sub+" pending") {
+		t.Errorf("task parent not held by its pending subtask:\n%s", out)
+	}
+	// Transitively: the epic above the held task stays open because the task is.
+	top := bdCreate(t, bd, dir, "Top epic", "--type", "epic").ID
+	mid := bdCreate(t, bd, dir, "Middle task", "--type", "task", "--parent", top).ID
+	leaf := bdCreate(t, bd, dir, "Leaf", "--type", "task", "--parent", mid).ID
+	pending(leaf)
+	fails("close", mid)
+	fails("close", top)
+
+	// bd epic close-eligible: a held epic is skipped (dry-run and real), an
+	// unheld one closes, and the skipped one is named on stderr.
+	freeEpic, _ := epicWith("Free epic", func(c string) { pending(c); ok("signoff", c, "--approve") })
+	heldEpic, _ := epicWith("Held eligible epic", pending)
+	var eligible []struct {
+		Epic struct{ ID string }
+	}
+	dry, dryErr, err := run("epic", "close-eligible", "--dry-run", "--json")
+	if err != nil {
+		t.Fatalf("epic close-eligible --dry-run: %v\n%s", err, dryErr)
+	}
+	if err := json.Unmarshal([]byte(dry), &eligible); err != nil {
+		t.Fatalf("dry-run output: %v\n%s", err, dry)
+	}
+	var ids []string
+	for _, e := range eligible {
+		ids = append(ids, e.Epic.ID)
+	}
+	if !strings.Contains(strings.Join(ids, " "), freeEpic) || strings.Contains(strings.Join(ids, " "), heldEpic) {
+		t.Errorf("dry-run eligible = %v, want %s and not %s", ids, freeEpic, heldEpic)
+	}
+	if !strings.Contains(dryErr, "note: "+heldEpic+" stays open") {
+		t.Errorf("dry-run stderr lacks the held-epic note:\n%s", dryErr)
+	}
+	if _, errOut, err := run("epic", "close-eligible"); err != nil {
+		t.Fatalf("epic close-eligible: %v\n%s", err, errOut)
+	}
+	if status(freeEpic) != "closed" || status(heldEpic) == "closed" {
+		t.Errorf("after close-eligible: free %s, held %s", status(freeEpic), status(heldEpic))
+	}
+
+	// Same command: with config making tasks need sign-off, closing a child and
+	// its epic together would leave the child pending under a closed epic. The
+	// whole command is refused and nothing closes.
+	ok("config", "set", "signoff.types", "task")
+	pe := bdCreate(t, bd, dir, "Same-command epic", "--type", "epic").ID
+	pc := bdCreate(t, bd, dir, "Same-command child", "--type", "task", "--parent", pe).ID
+	ok("comments", "add", pc, "--kind", "signoff", "--json-file", summary)
+	out = fails("close", pc, pe)
+	if !strings.Contains(out, "cannot close "+pe) || !strings.Contains(out, pc+" pending") {
+		t.Errorf("same-command refusal:\n%s", out)
+	}
+	if status(pc) == "closed" || status(pe) == "closed" {
+		t.Errorf("a refused same-command close closed %s=%s %s=%s", pc, status(pc), pe, status(pe))
 	}
 }

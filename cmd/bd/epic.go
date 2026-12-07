@@ -136,6 +136,14 @@ var closeEligibleEpicsCmd = &cobra.Command{
 			return HandleErrorRespectJSON("getting eligible epics: %v", err)
 		}
 		eligibleEpics := filterEligibleEpics(epics)
+		if len(eligibleEpics) > 0 {
+			// An epic with a closed child still awaiting sign-off is not eligible.
+			rd, err := openIssueReader()
+			if err != nil {
+				return HandleErrorRespectJSON("checking the sign-off of epic children: %v", err)
+			}
+			eligibleEpics, _ = filterSignoffHeldEpics(rootCtx, rd, eligibleEpics)
+		}
 		if len(eligibleEpics) == 0 {
 			return outputNoEligibleEpics(reason)
 		}

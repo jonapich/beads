@@ -488,6 +488,10 @@ assignee) stays open with a warning, and the step's close stands. Under
 refusal (molecule_auto_close_refusal). --continue claims the next ready step
 in the molecule for you; add --no-auto to only show it.
 
+A parent whose closed children still await the user's sign-off (pending or
+disputed) stays open until they are approved or handed off; --force closes it
+anyway with a warning.
+
 ```
 bd close [id...] [flags]
 ```
@@ -499,7 +503,7 @@ bd close [id...] [flags]
 ```
       --claim-next                   Automatically claim the next highest priority available issue
       --continue                     Auto-advance to next step in molecule
-  -f, --force                        Force close pinned issues or unsatisfied gates
+  -f, --force                        Force close pinned issues, unsatisfied gates, open children, or children awaiting sign-off
       --if-revision bd show --json   Apply the write only if the issue's current revision equals this value (the decimal int64 from bd show --json's "revision" field). One id only: refused before any write when combined with more than one issue id. A mismatch writes nothing and exits 13 (vs 1 for other failures).
       --no-auto                      With --continue, show next step but don't claim it
       --no-signoff string            Close without a sign-off where config signoff.types/signoff.labels require one; records this reason (state waived)

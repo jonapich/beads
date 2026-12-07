@@ -36,6 +36,22 @@ func runCloseEligibleEpicsProxiedServer(ctx context.Context, dryRun bool, reason
 	eligibleEpics := filterEligibleEpics(epics)
 	uw.Close(ctx)
 
+	// An epic with a closed child still awaiting sign-off is not eligible. The
+	// real close below re-reads inside its transaction, so it skips these ids.
+	if len(eligibleEpics) > 0 {
+		rd, err := openIssueReader()
+		if err != nil {
+			return HandleErrorRespectJSON("checking the sign-off of epic children: %v", err)
+		}
+		eligibleEpics, _ = filterSignoffHeldEpics(ctx, rd, eligibleEpics)
+	}
+	// Only these cleared ids may close: the transaction re-reads eligibility, and
+	// an epic the gate held, could not read, or never saw must stay open.
+	keep := make(map[string]bool, len(eligibleEpics))
+	for _, e := range eligibleEpics {
+		keep[e.Epic.ID] = true
+	}
+
 	if len(eligibleEpics) == 0 {
 		return outputNoEligibleEpics(reason)
 	}
@@ -54,6 +70,9 @@ func runCloseEligibleEpicsProxiedServer(ctx context.Context, dryRun bool, reason
 		}
 		var closed []string
 		for _, epicStatus := range filterEligibleEpics(epics) {
+			if !keep[epicStatus.Epic.ID] {
+				continue
+			}
 			if _, err := uw.IssueUseCase().CloseIssue(ctx, epicStatus.Epic.ID, domain.CloseIssueParams{Reason: reason}, "system"); err != nil {
 				fmt.Fprintf(os.Stderr, "Error closing %s: %v\n", epicStatus.Epic.ID, err)
 				continue

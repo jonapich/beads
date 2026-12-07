@@ -193,6 +193,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     handed-off sign-off unless it closes with a summary, and refuses
     `--no-signoff` for it. `--json` output of
     `--dispute` now reports `signoff: "handed_off"` and a `resolved_by` key.
+  - A parent does not close while a closed child still awaits sign-off, so a
+    dispute of that child always lands under an open parent. `bd close`
+    refuses a parent (an epic or any other bead with children) whose direct
+    child's sign-off is `pending` or `disputed`, names the children, and
+    `--force` closes it anyway with a warning. `approved`, `handed_off`,
+    `waived` and no state hold nothing, so a project that does not use sign-off
+    sees no change. `bd epic close-eligible` skips a held epic and prints a note
+    on stderr. The automatic close of a molecule root, `bd approval --reject`,
+    `bd update --status closed` and `bd serve` closes are not gated.
 
 - **Approval gate on new beads.** With `bd config set approval.required true`,
   every new bead starts pending the user's approval, so an agent never starts

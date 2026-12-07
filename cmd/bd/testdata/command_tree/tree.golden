@@ -682,10 +682,14 @@ bd close
     | --json, the step's entry names the closed root (auto_closed_molecule) or the
     | refusal (molecule_auto_close_refusal). --continue claims the next ready step
     | in the molecule for you; add --no-auto to only show it.
+    |
+    | A parent whose closed children still await the user's sign-off (pending or
+    | disputed) stays open until they are approved or handed off; --force closes it
+    | anyway with a warning.
   flag --claim-next type=bool default="false" usage="Automatically claim the next highest priority available issue"
   flag --comment type=string default="" hidden usage="Alias for --reason"
   flag --continue type=bool default="false" usage="Auto-advance to next step in molecule"
-  flag --force -f type=bool default="false" usage="Force close pinned issues or unsatisfied gates"
+  flag --force -f type=bool default="false" usage="Force close pinned issues, unsatisfied gates, open children, or children awaiting sign-off"
   flag --if-revision type=string default="" usage="Apply the write only if the issue's current revision equals this value (the decimal int64 from `bd show --json`'s \"revision\" field). One id only: refused before any write when combined with more than one issue id. A mismatch writes nothing and exits 13 (vs 1 for other failures)."
   flag --message -m type=string default="" hidden usage="Alias for --reason (git commit convention)"
   flag --no-auto type=bool default="false" usage="With --continue, show next step but don't claim it"

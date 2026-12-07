@@ -191,3 +191,163 @@ func TestDisputeInheritedLabels(t *testing.T) {
 		t.Errorf("labels = %v, want gui and bv", got)
 	}
 }
+
+// gateReader serves issueops.Reader.List from a map of parent id to its closed
+// children; err makes every List fail.
+type gateReader struct {
+	issueops.Reader
+	children map[string][]*types.Issue
+	err      error
+}
+
+func (r gateReader) List(_ context.Context, req issueops.ListRequest) (issueops.IssuePage, error) {
+	if r.err != nil {
+		return issueops.IssuePage{}, r.err
+	}
+	page := issueops.IssuePage{Items: []*types.IssueWithCounts{}}
+	for _, c := range r.children[req.ParentID] {
+		page.Items = append(page.Items, &types.IssueWithCounts{Issue: c})
+	}
+	return page, nil
+}
+
+func closedWithSignoff(id, state string) *types.Issue {
+	return &types.Issue{ID: id, Status: types.StatusClosed, Metadata: json.RawMessage(`{"signoff":"` + state + `"}`)}
+}
+
+func TestSignoffUnsettled(t *testing.T) {
+	for state, want := range map[string]bool{
+		signoffPending:   true,
+		signoffDisputed:  true,
+		signoffApproved:  false,
+		signoffHandedOff: false,
+		signoffWaived:    false,
+		"":               false,
+	} {
+		if got := signoffUnsettled(state); got != want {
+			t.Errorf("signoffUnsettled(%q) = %v, want %v", state, got, want)
+		}
+	}
+}
+
+func TestSignoffHeldChildren(t *testing.T) {
+	ctx := context.Background()
+	rd := gateReader{children: map[string][]*types.Issue{
+		"e": {
+			closedWithSignoff("e.3", signoffDisputed),
+			closedWithSignoff("e.1", signoffPending),
+			closedWithSignoff("e.2", signoffApproved),
+			closedWithSignoff("e.4", signoffHandedOff),
+			closedWithSignoff("e.5", signoffWaived),
+			{ID: "e.6", Status: types.StatusClosed},
+		},
+	}}
+	got, err := signoffHeldChildren(ctx, rd, "e", nil)
+	want := []signoffHeldChild{{"e.1", signoffPending}, {"e.3", signoffDisputed}}
+	if err != nil || fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("held = %v, %v; want %v", got, err, want)
+	}
+
+	// Children this command will leave pending hold too, once, and a planned
+	// child that is already listed is not doubled.
+	got, err = signoffHeldChildren(ctx, rd, "e", []string{"e.9", "e.1"})
+	want = []signoffHeldChild{{"e.1", signoffPending}, {"e.3", signoffDisputed}, {"e.9", signoffPending}}
+	if err != nil || fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("held with planned = %v, %v; want %v", got, err, want)
+	}
+
+	// No children, or only settled ones: nothing holds.
+	if got, err := signoffHeldChildren(ctx, rd, "none", nil); err != nil || len(got) != 0 {
+		t.Errorf("childless parent held %v, %v", got, err)
+	}
+
+	// A failed read is an error, never an empty answer.
+	if _, err := signoffHeldChildren(ctx, gateReader{err: fmt.Errorf("boom")}, "e", nil); err == nil {
+		t.Error("a failed children read passed as no holds")
+	}
+}
+
+func TestSignoffHoldRefusal(t *testing.T) {
+	got := signoffHoldRefusal([]signoffHold{
+		{ParentID: "e", Children: []signoffHeldChild{{"e.1", signoffPending}, {"e.2", signoffDisputed}}},
+		{ParentID: "f", Children: []signoffHeldChild{{"f.1", "pending"}, {"f.2", "pending"}, {"f.3", "pending"}, {"f.4", "pending"}, {"f.5", "pending"}, {"f.6", "pending"}, {"f.7", "pending"}}},
+	})
+	lines := strings.Split(got, "\n")
+	if len(lines) != 2 {
+		t.Fatalf("want one line per held target, got:\n%s", got)
+	}
+	for _, want := range []string{
+		"cannot close e: 2 child issue(s) await the user's sign-off (e.1 pending, e.2 disputed)",
+		"'bd signoff <id> --approve' or '--dispute'",
+		"use --force to override",
+	} {
+		if !strings.Contains(lines[0], want) {
+			t.Errorf("first line lacks %q:\n%s", want, lines[0])
+		}
+	}
+	if !strings.Contains(lines[1], "7 child issue(s)") || !strings.Contains(lines[1], "f.5 pending, and 2 more)") || strings.Contains(lines[1], "f.6") {
+		t.Errorf("second line should name five children then 'and 2 more':\n%s", lines[1])
+	}
+}
+
+func TestFilterSignoffHeldEpics(t *testing.T) {
+	rd := gateReader{children: map[string][]*types.Issue{
+		"held":    {closedWithSignoff("held.1", signoffPending)},
+		"settled": {closedWithSignoff("settled.1", signoffApproved)},
+	}}
+	epic := func(id string) *types.EpicStatus { return &types.EpicStatus{Epic: &types.Issue{ID: id}} }
+	kept, held := filterSignoffHeldEpics(context.Background(), rd, []*types.EpicStatus{epic("held"), epic("settled"), epic("bare")})
+	if len(kept) != 2 || kept[0].Epic.ID != "settled" || kept[1].Epic.ID != "bare" {
+		t.Errorf("kept = %v", kept)
+	}
+	if len(held) != 1 || held[0].ParentID != "held" || len(held[0].Children) != 1 {
+		t.Errorf("held = %+v", held)
+	}
+	// An unreadable epic is dropped, not closed.
+	if kept, _ := filterSignoffHeldEpics(context.Background(), gateReader{err: fmt.Errorf("boom")}, []*types.EpicStatus{epic("x")}); len(kept) != 0 {
+		t.Errorf("an epic whose children could not be read stayed eligible: %v", kept)
+	}
+}
+
+func TestDecideSignoffGate(t *testing.T) {
+	holds := []signoffHold{{ParentID: "e", Children: []signoffHeldChild{{"e.1", signoffPending}}}}
+	readErr := fmt.Errorf("cannot close e: could not check the sign-off of its children: boom")
+	for _, tc := range []struct {
+		name       string
+		holds      []signoffHold
+		err        error
+		force      bool
+		wantRefuse []string // substrings of the refusal; nil means no refusal
+		wantWarn   string   // substring of the warning; "" means none
+	}{
+		{name: "nothing held", wantRefuse: nil},
+		{name: "nothing held, forced", force: true},
+		{name: "holds refuse", holds: holds, wantRefuse: []string{"cannot close e", "e.1 pending", "--force"}},
+		{name: "holds with force go ahead (warned after the close)", holds: holds, force: true},
+		{name: "read error refuses with the hint", err: readErr, wantRefuse: []string{"boom", "(use --force to override)"}},
+		{name: "read error with force warns and goes ahead", err: readErr, force: true, wantWarn: "closing anyway"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			warn, refuse := decideSignoffGate(tc.holds, tc.err, tc.force)
+			if tc.wantRefuse == nil && refuse != nil {
+				t.Fatalf("refused: %v", refuse)
+			}
+			if tc.wantRefuse != nil {
+				if refuse == nil {
+					t.Fatalf("not refused, want %v", tc.wantRefuse)
+				}
+				for _, w := range tc.wantRefuse {
+					if !strings.Contains(refuse.Error(), w) {
+						t.Errorf("refusal lacks %q: %v", w, refuse)
+					}
+				}
+			}
+			if (tc.wantWarn == "") != (warn == "") || !strings.Contains(warn, tc.wantWarn) {
+				t.Errorf("warning = %q, want it to contain %q", warn, tc.wantWarn)
+			}
+			if tc.err != nil && tc.force && strings.Contains(warn, "use --force") {
+				t.Errorf("a forced close should not be told to use --force: %q", warn)
+			}
+		})
+	}
+}

@@ -98,6 +98,34 @@ handed-off ones with `bd list --signoff handed_off`.
 `bd show --context` includes it, and `bd prime` tells the next session how
 many beads wait for sign-off.
 
+## Closing a parent
+
+A parent does not close while one of its closed children still awaits your
+sign-off, so a dispute of that child always has an open parent to land under.
+`bd close <parent>` refuses when a direct child's sign-off is `pending` or
+`disputed`, names up to five of them, and tells you how to settle them:
+
+```text
+cannot close bd-a1b2: 2 child issue(s) await the user's sign-off (bd-a1b2.1 pending, bd-a1b2.2 disputed); settle them with 'bd signoff <id> --approve' or '--dispute', or use --force to override
+```
+
+- A child whose sign-off is `approved`, `handed_off` or `waived`, or that has
+  no sign-off state at all, holds nothing. The gate reads the stored state, not
+  `signoff.types` or `signoff.labels`, so a project that does not use sign-off
+  sees no change.
+- It applies to any parent, not only epics, and checks direct children: a
+  held task keeps the epic above it open too.
+- Closing the child and its parent in one command counts: if the child will be
+  left pending by that same `bd close`, the command is refused before anything
+  closes.
+- `bd close --force` closes the parent anyway and warns on stderr, naming the
+  children.
+- `bd epic close-eligible` leaves a held epic open (there is no override) and
+  prints a `note:` line on stderr for each one.
+- Not gated: the automatic close of a molecule root, `bd approval --reject`,
+  `bd update --status closed` and a close sent through `bd serve`. A bead
+  closed that way can still have pending children.
+
 ## Where the state lives
 
 | Metadata key | Value |

@@ -316,9 +316,10 @@ func signoffRequiredByConfig(d *types.IssueDetails) bool {
 // bd close integration
 
 type closeSignoffItem struct {
-	id    string
-	state string
-	note  string
+	id     string
+	state  string
+	note   string
+	parent string // the bead's parent id, "" for none: the sign-off gate reads it
 }
 
 type closeSignoffPlan struct {
@@ -424,15 +425,23 @@ func planCloseSignoff(ctx context.Context, cmd *cobra.Command, args []string) (*
 				return nil, fmt.Errorf("%s needs a sign-off summary before it closes: pass --signoff-file <file|-> with %s, add one with 'bd comments add %s --kind signoff --json-file <file>', or pass --no-signoff \"<reason>\"%s",
 					id, signoffSummaryExample, idArg, idNote)
 			}
-			plan.items = append(plan.items, closeSignoffItem{id: id, state: signoffPending})
-		}
-	}
-	if plan.summary != "" && len(plan.items) == 1 {
-		if err := addCommentAnyRoute(ctx, "signoff", plan.items[0].id, currentActor(), joinCommentKind(commentKindSignoff, plan.summary)); err != nil {
-			return nil, fmt.Errorf("adding sign-off summary to %s: %w", plan.items[0].id, err)
+			plan.items = append(plan.items, closeSignoffItem{id: id, state: signoffPending, parent: signoffParentID(d.Parent)})
 		}
 	}
 	return plan, nil
+}
+
+// commitCloseSignoffSummary adds the --signoff-file summary to the bead being
+// closed. The close wrapper calls it after the sign-off gate has passed, so a
+// refused close leaves no comment behind.
+func commitCloseSignoffSummary(ctx context.Context, plan *closeSignoffPlan) error {
+	if plan == nil || plan.summary == "" || len(plan.items) != 1 {
+		return nil
+	}
+	if err := addCommentAnyRoute(ctx, "signoff", plan.items[0].id, currentActor(), joinCommentKind(commentKindSignoff, plan.summary)); err != nil {
+		return fmt.Errorf("adding sign-off summary to %s: %w", plan.items[0].id, err)
+	}
+	return nil
 }
 
 // finishCloseSignoff records the planned state on each bead the close
@@ -1021,11 +1030,37 @@ func init() {
 	closeRunE := closeCmd.RunE
 	closeCmd.RunE = func(cmd *cobra.Command, args []string) error {
 		CheckReadonly("close")
+		// The interactive last-touched fallback: resolve it here so sign-off
+		// planning and the gate see the bead the close will close. The proxied
+		// route has no last-touched fallback to mirror.
+		if len(args) == 0 && !usesProxiedServer() {
+			if lastTouched := GetLastTouchedID(); lastTouched != "" {
+				args = []string{lastTouched}
+			}
+		}
 		plan, err := planCloseSignoff(rootCtx, cmd, args)
 		if err != nil {
 			return HandleErrorRespectJSON("%v", err)
 		}
+		// A parent whose closed children still await sign-off stays open, so a
+		// dispute of one of them has an open ancestor to land under (beads-9y5).
+		holds, gateErr := planSignoffGate(rootCtx, cmd, args, plan)
+		force, _ := cmd.Flags().GetBool("force")
+		warn, refuse := decideSignoffGate(holds, gateErr, force)
+		if refuse != nil {
+			return HandleErrorRespectJSON("%v", refuse)
+		}
+		if warn != "" {
+			fmt.Fprintln(os.Stderr, warn)
+		}
+		// Only now, with the gate passed, does the summary comment go on the bead.
+		if err := commitCloseSignoffSummary(rootCtx, plan); err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
 		closeErr := closeRunE(cmd, args)
+		if force {
+			warnSignoffHolds(rootCtx, holds)
+		}
 		if err := finishCloseSignoff(rootCtx, plan); err != nil && closeErr == nil {
 			return HandleErrorRespectJSON("%v", err)
 		}
