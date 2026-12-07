@@ -17,8 +17,9 @@ and the latest summary.
   --approve           sign it off; also signs off every issue handed off to
                       this one (and, in turn, to those)
   --dispute "text"    open a follow-up issue (discovered-from this one, same
-                      priority) carrying the text; this issue stays closed
-                      and its sign-off is handed off to the follow-up
+                      priority, under its nearest open ancestor) carrying
+                      the text; this issue stays closed and its sign-off is
+                      handed off to the follow-up
   --request           mark an already-closed issue as awaiting sign-off
   --hand-off &lt;id&gt;     hand a disputed sign-off to the issue that resolves it
                       (state handed_off); adds a discovered-from link from

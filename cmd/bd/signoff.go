@@ -11,7 +11,7 @@ package main
 //	bd close <id> --no-signoff "reason"         close a bead config says needs one, waived
 //	bd signoff <id>                             show the state and the summary
 //	bd signoff <id> --approve [--note "..."]
-//	bd signoff <id> --dispute "text"            follow-up bead (discovered-from), bead stays closed
+//	bd signoff <id> --dispute "text"            follow-up bead (discovered-from, under its nearest open ancestor), bead stays closed
 //	bd signoff <id> --request                   mark an already-closed bead pending
 //	bd signoff <id> --hand-off <resolver>       a disputed sign-off now rides on another bead
 //	bd list --signoff pending
@@ -481,8 +481,9 @@ and the latest summary.
   --approve           sign it off; also signs off every issue handed off to
                       this one (and, in turn, to those)
   --dispute "text"    open a follow-up issue (discovered-from this one, same
-                      priority) carrying the text; this issue stays closed
-                      and its sign-off is handed off to the follow-up
+                      priority, under its nearest open ancestor) carrying
+                      the text; this issue stays closed and its sign-off is
+                      handed off to the follow-up
   --request           mark an already-closed issue as awaiting sign-off
   --hand-off <id>     hand a disputed sign-off to the issue that resolves it
                       (state handed_off); adds a discovered-from link from
@@ -566,7 +567,7 @@ Examples:
 		case handingOff:
 			return runSignoffHandOff(ctx, rd, d, strings.TrimSpace(handOffTo))
 		case disputing:
-			followup, err := createDisputeFollowup(ctx, d, strings.TrimSpace(dispute))
+			followup, err := createDisputeFollowup(ctx, rd, d, strings.TrimSpace(dispute))
 			if err != nil {
 				return HandleErrorRespectJSON("signoff: creating the follow-up for %s: %v", id, err)
 			}
@@ -780,7 +781,79 @@ func addDiscoveredFromEdge(ctx context.Context, resolver, source string) error {
 	})
 }
 
-func createDisputeFollowup(ctx context.Context, d *types.IssueDetails, text string) (string, error) {
+// disputePlacement is where a dispute's follow-up lands: under the nearest
+// ancestor of the disputed issue that is not closed. Nothing is reopened.
+type disputePlacement struct {
+	ParentID string   // "" when no ancestor is open: the follow-up has no parent
+	Labels   []string // that ancestor's labels minus the ones that park an issue
+}
+
+// maxDisputeAncestorHops bounds the walk up the parent chain, as the hand-off
+// loop check does, so a cycle in parent-child edges cannot spin.
+const maxDisputeAncestorHops = 64
+
+// dependenciesUnread reports a detail view whose edge list failed to load: it
+// counted edges but returned none, and not because all of them are cross-repo.
+// The detail build is best effort (workapi.BuildIssueDetails), so Parent == nil
+// alone cannot tell "no parent" from "the dependency read failed". If the count
+// read and the list read both fail, this still reads as "no parent".
+func dependenciesUnread(d *types.IssueDetails) bool {
+	if d.DependencyCount == nil || *d.DependencyCount == 0 || len(d.Dependencies) > 0 {
+		return false
+	}
+	return d.UnresolvableDependencies == nil || *d.UnresolvableDependencies < *d.DependencyCount
+}
+
+// disputeInheritedLabels is the parent's labels minus the ones that keep an
+// issue out of an agent's queue: config awaiting_user.labels, config
+// ready.exclude_labels and needs-approval (a dispute is never approval-stamped,
+// so it could never clear that gate). The create role's own inheritance cannot
+// subtract, so the labels are passed explicitly.
+func disputeInheritedLabels(labels []string) []string {
+	var skip []string
+	skip = append(skip, configList(cfgAwaitingUserLabels, defaultAwaitingUserLabels)...)
+	skip = append(skip, configList(cfgReadyExcludeLabels, nil)...)
+	skip = append(skip, labelNeedsApproval)
+	var kept []string
+	for _, l := range labels {
+		if !containsString(skip, l) {
+			kept = append(kept, l)
+		}
+	}
+	return kept
+}
+
+// placeDispute finds the nearest not-closed ancestor of the disputed issue.
+// It only reads, and any read error (or an unreadable edge list) refuses the
+// dispute before anything is written, so a failed read never turns into a
+// silent top-level follow-up. A disputed issue with no parent, or whose
+// ancestors are all closed, gets the zero placement: no parent.
+func placeDispute(ctx context.Context, rd issueops.Reader, d *types.IssueDetails) (disputePlacement, error) {
+	cur := d
+	for hops := 0; hops < maxDisputeAncestorHops; hops++ {
+		if cur.Parent == nil {
+			if dependenciesUnread(cur) {
+				return disputePlacement{}, fmt.Errorf("could not read the dependencies of %s, so its parent is unknown", cur.ID)
+			}
+			return disputePlacement{}, nil
+		}
+		p, err := rd.Get(ctx, issueops.GetRequest{ID: *cur.Parent, BriefDeps: true})
+		if err != nil {
+			return disputePlacement{}, fmt.Errorf("reading its parent %s: %w", *cur.Parent, err)
+		}
+		if p.Status != types.StatusClosed {
+			return disputePlacement{ParentID: p.ID, Labels: disputeInheritedLabels(p.Labels)}, nil
+		}
+		cur = p
+	}
+	return disputePlacement{}, fmt.Errorf("more than %d ancestors above %s; is there a parent cycle?", maxDisputeAncestorHops, d.ID)
+}
+
+func createDisputeFollowup(ctx context.Context, rd issueops.Reader, d *types.IssueDetails, text string) (string, error) {
+	placement, err := placeDispute(ctx, rd, d)
+	if err != nil {
+		return "", err
+	}
 	lifecycle, err := openIssueLifecycle()
 	if err != nil {
 		return "", err
@@ -807,7 +880,9 @@ func createDisputeFollowup(ctx context.Context, d *types.IssueDetails, text stri
 			Status:      types.StatusOpen,
 			Priority:    d.Priority,
 			IssueType:   issueType,
+			Labels:      placement.Labels,
 		},
+		ParentID:     placement.ParentID,
 		Dependencies: []issueops.CreateDependency{{TargetID: d.ID, Type: types.DepDiscoveredFrom}},
 		IDPrefix:     createIDPrefixOverride(),
 	})

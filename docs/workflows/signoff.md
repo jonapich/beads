@@ -53,7 +53,12 @@ bd signoff bd-a1b2 --dispute "stun and stagger must stay separate"
 
 A dispute opens a follow-up bead titled `Dispute: <title>` with the same
 priority, linked `discovered-from` the closed one, and comments on the closed
-bead. The closed bead stays closed, and its sign-off is handed off at once:
+bead. The follow-up lands under the closed bead's nearest open ancestor (its
+parent, or the first one above it that is not closed, so it stays inside its
+epic and `bd ready --parent <epic>` sees it); nothing is reopened, and with no
+open ancestor it has no parent. It copies that ancestor's labels except the
+ones that park a bead (`awaiting_user.labels`, `ready.exclude_labels`,
+`needs-approval`). The closed bead stays closed, and its sign-off is handed off at once:
 the state becomes `handed_off` and `signoff_resolved_by` names the follow-up,
 so the bead stops showing up as a dispute nobody has taken. `--request` marks
 an already-closed bead pending.

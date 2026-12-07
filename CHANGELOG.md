@@ -826,6 +826,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`bd signoff --dispute` files the follow-up under its nearest open
+  ancestor.** The follow-up used to be a top-level bead, so it fell out of the
+  epic and out of `bd ready --parent <epic>`. It is now a child of the disputed
+  bead's parent, or of the first ancestor above it that is not closed (nothing
+  is reopened); with no open ancestor it has no parent, as before. It copies
+  that ancestor's labels except those in `awaiting_user.labels`,
+  `ready.exclude_labels` and `needs-approval`. A parent that cannot be read
+  refuses the dispute instead of filing a top-level bead.
+
 - **`bd rules compact` previews by default and applies only with `--force`.**
   It used to apply merges by default, writing the composite and deleting the
   source rules. Scripts using `--auto` or `--group` to apply merges must add

@@ -482,3 +482,124 @@ func TestEmbeddedSignoffHandOff(t *testing.T) {
 	}
 	ok("config", "set", "approval.required", "false")
 }
+
+// TestEmbeddedSignoffDisputePlacement covers where a dispute's follow-up lands
+// (beads-lp0): under the nearest not-closed ancestor of the disputed bead,
+// never reopening a closed one, with that ancestor's labels minus the ones that
+// park a bead; a bead with no open ancestor gets a parentless follow-up.
+func TestEmbeddedSignoffDisputePlacement(t *testing.T) {
+	if os.Getenv("BEADS_TEST_EMBEDDED_DOLT") != "1" {
+		t.Skip("set BEADS_TEST_EMBEDDED_DOLT=1 to run embedded dolt integration tests")
+	}
+	t.Parallel()
+
+	bd := buildEmbeddedBD(t)
+	dir, _, _ := bdInit(t, bd, "--prefix", "dp")
+
+	run := func(args ...string) (string, string, error) {
+		cmd := exec.Command(bd, args...)
+		cmd.Dir = dir
+		cmd.Env = bdEnv(dir)
+		stdout, stderr, err := runCommandBuffers(t, cmd)
+		return stdout.String(), stderr.String(), err
+	}
+	ok := func(args ...string) string {
+		t.Helper()
+		out, errOut, err := run(args...)
+		if err != nil {
+			t.Fatalf("bd %s failed: %v\nstdout:\n%s\nstderr:\n%s", strings.Join(args, " "), err, out, errOut)
+		}
+		return out
+	}
+	status := func(id string) string {
+		t.Helper()
+		return strings.TrimSpace(ok("show", id, "--field", "status"))
+	}
+	summary := filepath.Join(t.TempDir(), "summary.json")
+	if err := os.WriteFile(summary, []byte(`{"what_changed":"x","calls_made":["y"],"removed_or_renamed":[],"where_to_see":"z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dispute := func(id string) string {
+		t.Helper()
+		var out struct {
+			Followup string `json:"followup"`
+		}
+		if err := json.Unmarshal([]byte(ok("signoff", id, "--dispute", "redo it", "--json")), &out); err != nil || out.Followup == "" {
+			t.Fatalf("dispute of %s = %+v (%v)", id, out, err)
+		}
+		return out.Followup
+	}
+	depEdges := func(id string) string {
+		t.Helper()
+		return ok("dep", "list", id, "--json")
+	}
+	labelsOf := func(id string) string {
+		t.Helper()
+		return ok("show", id, "--field", "labels")
+	}
+
+	ok("config", "set", "ready.exclude_labels", "parked")
+
+	// An open epic E with a closed child E.1: the dispute is a child of E, linked
+	// discovered-from E.1, inherits gui but none of the parking labels, and shows
+	// in bd ready --parent E.
+	e := bdCreate(t, bd, dir, "Epic", "--type", "epic", "--labels", "gui,needs-decision,needs-approval,parked")
+	e1 := bdCreate(t, bd, dir, "Child", "--type", "task", "--parent", e.ID)
+	ok("close", e1.ID, "--signoff-file", summary)
+	fu := dispute(e1.ID)
+	if !strings.HasPrefix(fu, e.ID+".") {
+		t.Fatalf("dispute id %q is not a child of %s", fu, e.ID)
+	}
+	if deps := depEdges(fu); !strings.Contains(deps, "parent-child") || !strings.Contains(deps, e.ID) || !strings.Contains(deps, "discovered-from") || !strings.Contains(deps, e1.ID) {
+		t.Errorf("dispute deps = %s", deps)
+	}
+	if got := strings.Fields(strings.ReplaceAll(labelsOf(fu), ",", " ")); len(got) != 1 || got[0] != "gui" {
+		t.Errorf("dispute labels = %q, want only gui", labelsOf(fu))
+	}
+	var ready []struct{ ID string }
+	if err := json.Unmarshal([]byte(ok("ready", "--parent", e.ID, "--json")), &ready); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range ready {
+		found = found || r.ID == fu
+	}
+	if !found {
+		t.Errorf("bd ready --parent %s = %+v lacks the dispute %s", e.ID, ready, fu)
+	}
+
+	// A closed direct parent under an open epic: the dispute goes to the epic and
+	// the closed parent stays closed.
+	mid := bdCreate(t, bd, dir, "Mid", "--type", "task", "--parent", e.ID)
+	leaf := bdCreate(t, bd, dir, "Leaf", "--type", "task", "--parent", mid.ID)
+	ok("close", leaf.ID, "--signoff-file", summary)
+	ok("close", mid.ID)
+	fu2 := dispute(leaf.ID)
+	if !strings.HasPrefix(fu2, e.ID+".") || strings.HasPrefix(fu2, mid.ID+".") {
+		t.Errorf("dispute id %q should be a direct child of %s, not of the closed %s", fu2, e.ID, mid.ID)
+	}
+	if status(mid.ID) != "closed" {
+		t.Errorf("closed parent %s is %s after the dispute, want closed", mid.ID, status(mid.ID))
+	}
+
+	// A whole chain closed: no parent, nothing reopened.
+	e2 := bdCreate(t, bd, dir, "Done epic", "--type", "epic")
+	c := bdCreate(t, bd, dir, "Done child", "--type", "task", "--parent", e2.ID)
+	ok("close", c.ID, "--signoff-file", summary)
+	ok("close", e2.ID)
+	fu3 := dispute(c.ID)
+	if strings.Contains(fu3, ".") || strings.Contains(depEdges(fu3), "parent-child") {
+		t.Errorf("dispute %q of a bead with only closed ancestors should have no parent: %s", fu3, depEdges(fu3))
+	}
+	if status(e2.ID) != "closed" || status(c.ID) != "closed" {
+		t.Errorf("a closed ancestor was reopened: %s %s", status(e2.ID), status(c.ID))
+	}
+
+	// A parentless bead: unchanged, no parent.
+	solo := bdCreate(t, bd, dir, "Solo", "--type", "task")
+	ok("close", solo.ID, "--signoff-file", summary)
+	fu4 := dispute(solo.ID)
+	if strings.Contains(fu4, ".") || strings.Contains(depEdges(fu4), "parent-child") {
+		t.Errorf("dispute %q of a parentless bead should have no parent: %s", fu4, depEdges(fu4))
+	}
+}
