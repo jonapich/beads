@@ -33,6 +33,7 @@ changes below.
 | `bd prime` tells agents to sign their comments with `--author`, and `BEADS_COMMENT_AUTHOR` sets that author once per agent, for `bd comments add` and the `bd comment` shorthand (which also takes `--kind`) | [Configuration](/reference/configuration#comment-author) |
 | A negative `export.interval` (e.g. `-1`) auto-exports after every change, so viewers such as `bv` see edits at once | [Configuration](/reference/configuration#tool-level-settings-configyaml) |
 | Fewer embedded Dolt engine opens per command: the reads behind `bd show --json` (ID lookup and detail), `bd list` (config, routing check and page) and auto-export each share one open, a second `bd` waiting on the lock retries after 50 ms instead of 500 ms, and auto-backup runs after write commands only, not after reads | [Configuration](/reference/configuration#auto-backup) |
+| `bd link add --file <path> [--force]` copies a capture into `captures/<id>/` under the tracker's beads directory (the main checkout's, also from a linked git worktree) and adds the `capture` link in the same call, ending a `--wait-on capture` | [Agent Working Memory](/multi-agent/agent-memory#storing-a-capture-file) |
 
 ## How these docs stay current
 

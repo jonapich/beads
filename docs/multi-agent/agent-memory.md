@@ -109,6 +109,41 @@ Links are stored as metadata arrays named `link.<kind>`, each entry
 updates its note. Allowed kinds come from `link.kinds`. `bd link <id1> <id2>`
 still adds a dependency.
 
+### Storing a capture file
+
+A capture is a file (a screenshot, a recording) that lives next to the tracker
+instead of at a URL. `--file` stores it and links it in one call:
+
+```bash
+bd link add bd-a1b2 --file shot.png --note "A) dark theme"
+```
+
+This copies `shot.png` into `captures/<id>/` under the tracker's beads
+directory and adds a `capture` link to it, which also ends a
+`--wait-on capture`. `--file` implies `--kind capture` and cannot be combined
+with `--url`; it takes one file per call, so each capture gets its own note.
+
+- **The tracker's directory, not the caller's.** The file lands where the
+  tracker lives, so a call made from a linked git worktree (an agent's lane)
+  writes into the main checkout's `.beads/captures/<id>/`, and a
+  `.beads/redirect` or `BEADS_DIR` is followed. A relative path is read from
+  the directory you run `bd` in. The source is copied, never moved.
+- **The link url is relative.** It reads `.beads/captures/<id>/<name>` when the
+  beads directory is named `.beads` (or `_beads`), and `captures/<id>/<name>`
+  otherwise: the path is relative to the directory a viewer such as `bv`
+  resolves captures against, and never an absolute path, so it is safe to sync.
+- **Running it again is safe.** The same file with a new `--note` updates the
+  note and copies nothing. A different file with the same name in
+  `captures/<id>/` is refused, so the earlier note keeps describing the earlier
+  image; `--force` replaces it. Rename the source to keep both.
+- **Output.** The text output ends with `stored <path>` (or `already stored
+  <path>`); `--json` adds a `file` object with the absolute `path` and
+  `copied`.
+
+`captures/` is local to the checkout that holds the tracker. The files are not
+part of the Dolt database, so they do not sync to other clones, which see only
+the link.
+
 ## Handoff comments
 
 A kinded comment carries structured output from one agent to the next: a

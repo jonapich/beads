@@ -4,6 +4,7 @@ package main
 // commits, docs), stored as metadata link.<kind> arrays (see agent_surface.go).
 //
 //	bd link add  <id> --kind mock --url <u> [--note "..."]
+//	bd link add  <id> --file <path> [--note "..."] [--force]   (capture; see link_capture.go)
 //	bd link list <id> [--kind mock]
 //	bd link rm   <id> --url <u> [--kind mock]
 //
@@ -14,16 +15,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/steveyegge/beads/internal/beads"
 	"github.com/steveyegge/beads/internal/ui"
 	"github.com/steveyegge/beads/issueops"
 )
 
 var linkAddCmd = &cobra.Command{
-	Use:   "add <id> --kind <kind> --url <url> [--note <text>]",
+	Use:   "add <id> (--url <url> | --file <path>) [--kind <kind>] [--note <text>]",
 	Short: "Attach a typed link (mock, artifact, capture, build, commit, doc) to an issue",
 	Long: `Attach a typed link to an issue.
 
@@ -34,9 +38,17 @@ doc). Adding a URL that is already linked under the same kind updates its note.
 When the issue waits on this kind (bd update --wait-on <kind>), the same write
 ends the wait.
 
+--file stores a capture: it copies the file into captures/<id>/ under the
+tracker's beads directory (the main checkout's, also when run from a linked git
+worktree) and links it under kind capture, in one call. Running it again with
+the same file only updates the note; a different file with the same name is
+refused unless --force replaces it. The link url is relative to the directory
+bv serves captures from, never an absolute path.
+
 Examples:
   bd link add bd-123 --kind mock --url https://example.com/mock.png --note "v2, dark theme"
   bd link add bd-123 --kind commit --url abc1234
+  bd link add bd-123 --file shot.png --note "A) dark theme"
   bd list --has-link mock`,
 	Args:          cobra.ExactArgs(1),
 	SilenceUsage:  true,
@@ -45,15 +57,47 @@ Examples:
 		CheckReadonly("link add")
 		kind, _ := cmd.Flags().GetString("kind")
 		url, _ := cmd.Flags().GetString("url")
+		file, _ := cmd.Flags().GetString("file")
+		force, _ := cmd.Flags().GetBool("force")
 		note, _ := cmd.Flags().GetString("note")
-		kind, url = strings.TrimSpace(kind), strings.TrimSpace(url)
+		kind, url, file = strings.TrimSpace(kind), strings.TrimSpace(url), strings.TrimSpace(file)
+		if file != "" {
+			if url != "" {
+				return HandleErrorRespectJSON("use --url or --file, not both")
+			}
+			if kind == "" {
+				kind = captureLinkKind
+			} else if kind != captureLinkKind {
+				return HandleErrorRespectJSON("--file stores captures only (--kind %s)", captureLinkKind)
+			}
+		} else if force {
+			return HandleErrorRespectJSON("--force applies to --file only")
+		}
 		if err := validateLinkKind(kind); err != nil {
 			return HandleErrorRespectJSON("%v", err)
+		}
+		var stored *capturedFile
+		if file != "" {
+			src, err := filepath.Abs(file)
+			if err != nil {
+				return HandleErrorRespectJSON("--file %s: %v", file, err)
+			}
+			// Resolve the canonical id first, so a partial id never names the directory.
+			id, err := resolveLabelTarget(rootCtx, args[0])
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			cf, err := storeCapture(beads.FindBeadsDir(), id, src, force)
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			args = []string{id}
+			url, stored = cf.URL, &cf
 		}
 		if url == "" {
 			return HandleErrorRespectJSON("--url is required")
 		}
-		return runLinkEdit(rootCtx, args[0], kind, func(links []typedLink) ([]typedLink, typedLink, string) {
+		err := runLinkEdit(rootCtx, args[0], kind, func(links []typedLink) ([]typedLink, typedLink, string) {
 			entry := typedLink{URL: url, Note: strings.TrimSpace(note), At: time.Now().UTC().Format(time.RFC3339), By: currentActor()}
 			for i, l := range links {
 				if l.URL == url {
@@ -65,9 +109,17 @@ Examples:
 				}
 			}
 			return append(links, entry), entry, "added"
-		})
+		}, stored)
+		if err != nil && stored != nil && stored.created {
+			// The link was not written: do not leave a capture nothing points at.
+			_ = os.Remove(stored.Path)
+		}
+		return err
 	},
 }
+
+// captureLinkKind is the link kind --file stores under.
+const captureLinkKind = "capture"
 
 var linkRmCmd = &cobra.Command{
 	Use:           "rm <id> --url <url> [--kind <kind>]",
@@ -197,7 +249,10 @@ func readIssueMetadataForLinks(ctx context.Context, rawID string) (string, map[s
 	return id, metadataMap(details.Metadata), nil
 }
 
-func runLinkEdit(ctx context.Context, rawID, kind string, edit func([]typedLink) ([]typedLink, typedLink, string)) error {
+// runLinkEdit applies one edit to the issue's link.<kind> array. stored is the
+// capture file `bd link add --file` just stored (nil for --url): it adds a
+// "file" object to the JSON output and a line to the text output.
+func runLinkEdit(ctx context.Context, rawID, kind string, edit func([]typedLink) ([]typedLink, typedLink, string), stored *capturedFile) error {
 	id, meta, err := readIssueMetadataForLinks(ctx, rawID)
 	if err != nil {
 		return HandleErrorRespectJSON("%v", err)
@@ -219,10 +274,20 @@ func runLinkEdit(ctx context.Context, rawID, kind string, edit func([]typedLink)
 		if len(clearWait) > 0 {
 			out["wait_cleared"] = true
 		}
+		if stored != nil {
+			out["file"] = stored
+		}
 		return outputJSON(out)
 	}
 	fmt.Printf("%s Link %s on %s: ", ui.RenderPass("✓"), status, id)
 	printTypedLink(last)
+	if stored != nil {
+		if stored.Copied {
+			fmt.Printf("  stored %s\n", stored.Path)
+		} else {
+			fmt.Printf("  already stored %s\n", stored.Path)
+		}
+	}
 	if len(clearWait) > 0 {
 		fmt.Printf("no longer waiting on %s\n", kind)
 	}
@@ -275,6 +340,8 @@ func runLinkRemove(ctx context.Context, rawID, kind, url string) error {
 func init() {
 	linkAddCmd.Flags().String("kind", "", "Link kind (config link.kinds; default mock, artifact, capture, build, commit, doc)")
 	linkAddCmd.Flags().String("url", "", "Link target (URL, path, or commit hash)")
+	linkAddCmd.Flags().String("file", "", "Store this file as a capture in the tracker's captures/<id>/ and link it (implies --kind capture)")
+	linkAddCmd.Flags().Bool("force", false, "With --file: replace a different file of the same name in captures/<id>/")
 	linkAddCmd.Flags().String("note", "", "Short note shown with the link")
 	linkRmCmd.Flags().String("kind", "", "Only remove the link under this kind")
 	linkRmCmd.Flags().String("url", "", "URL of the link to remove")

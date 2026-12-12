@@ -4527,7 +4527,7 @@ bd link
   flag --type -t type=string default="blocks" usage="Dependency type (blocks|tracks|related|parent-child|discovered-from)"
 
 bd link add
-  use: "add <id> --kind <kind> --url <url> [--note <text>]"
+  use: "add <id> (--url <url> | --file <path>) [--kind <kind>] [--note <text>]"
   short: "Attach a typed link (mock, artifact, capture, build, commit, doc) to an issue"
   hidden: false
   runnable: true
@@ -4541,10 +4541,20 @@ bd link add
     | When the issue waits on this kind (bd update --wait-on <kind>), the same write
     | ends the wait.
     |
+    | --file stores a capture: it copies the file into captures/<id>/ under the
+    | tracker's beads directory (the main checkout's, also when run from a linked git
+    | worktree) and links it under kind capture, in one call. Running it again with
+    | the same file only updates the note; a different file with the same name is
+    | refused unless --force replaces it. The link url is relative to the directory
+    | bv serves captures from, never an absolute path.
+    |
     | Examples:
     |   bd link add bd-123 --kind mock --url https://example.com/mock.png --note "v2, dark theme"
     |   bd link add bd-123 --kind commit --url abc1234
+    |   bd link add bd-123 --file shot.png --note "A) dark theme"
     |   bd list --has-link mock
+  flag --file type=string default="" usage="Store this file as a capture in the tracker's captures/<id>/ and link it (implies --kind capture)"
+  flag --force type=bool default="false" usage="With --file: replace a different file of the same name in captures/<id>/"
   flag --kind type=string default="" usage="Link kind (config link.kinds; default mock, artifact, capture, build, commit, doc)"
   flag --note type=string default="" usage="Short note shown with the link"
   flag --url type=string default="" usage="Link target (URL, path, or commit hash)"
