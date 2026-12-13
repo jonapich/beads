@@ -1700,6 +1700,64 @@ func TestGitignore_ContainsHTTPTarget(t *testing.T) {
 	}
 }
 
+// TestGitignore_CapturesPattern verifies that captures/ (files attached by
+// bd link add --file) is in the template and in requiredPatterns, and that a
+// .beads/.gitignore without it is flagged by the check and healed additively
+// by the fix, keeping local lines intact.
+func TestGitignore_CapturesPattern(t *testing.T) {
+	const pattern = "captures/"
+
+	if !containsGitignorePattern(GitignoreTemplate, pattern) {
+		t.Errorf("GitignoreTemplate should contain %q", pattern)
+	}
+	found := false
+	for _, p := range requiredPatterns {
+		if p == pattern {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("requiredPatterns should include %q", pattern)
+	}
+
+	tmpDir := t.TempDir()
+	beadsDir := filepath.Join(tmpDir, ".beads")
+	if err := os.Mkdir(beadsDir, 0750); err != nil {
+		t.Fatal(err)
+	}
+	gitignorePath := filepath.Join(beadsDir, ".gitignore")
+	stale := "# Local additions\ncustom-local/\n" + strings.ReplaceAll(GitignoreTemplate, "captures/\n", "")
+	if err := os.WriteFile(gitignorePath, []byte(stale), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	check := CheckGitignore(tmpDir)
+	if check.Status != "warning" {
+		t.Fatalf("expected warning for missing captures/, got %q (%s)", check.Status, check.Message)
+	}
+	if !strings.Contains(check.Detail, pattern) {
+		t.Errorf("expected detail to name %q, got %q", pattern, check.Detail)
+	}
+
+	if err := FixGitignore(tmpDir); err != nil {
+		t.Fatalf("FixGitignore failed: %v", err)
+	}
+	content, err := os.ReadFile(gitignorePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(content), stale) {
+		t.Errorf("existing content was not preserved:\n%s", content)
+	}
+	if !containsGitignorePattern(string(content), pattern) {
+		t.Errorf("expected %q appended:\n%s", pattern, content)
+	}
+	if check := CheckGitignore(tmpDir); check.Status != "ok" {
+		t.Errorf("expected ok after fix, got %q (%s)", check.Status, check.Detail)
+	}
+}
+
 // TestCheckLastTouchedNotTracked_NoFile verifies that check passes when no last-touched file exists
 func TestCheckLastTouchedNotTracked_NoFile(t *testing.T) {
 	tmpDir := t.TempDir()

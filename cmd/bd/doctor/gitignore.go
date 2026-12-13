@@ -88,6 +88,10 @@ dolt-pprof/
 # Backup data (auto-exported JSONL, local-only)
 backup/
 
+# Captures (local screenshots and files attached by bd link add --file,
+# never committed)
+captures/
+
 # Per-project environment file (Dolt connection config, GH#2520)
 .env
 
@@ -152,6 +156,7 @@ var requiredPatterns = []string{
 	"http_local_metadata.json",
 	".local_version",
 	"backup/",
+	"captures/",
 }
 
 // CheckGitignore checks if .beads/.gitignore is up to date.
