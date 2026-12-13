@@ -5,6 +5,7 @@ package main
 //	bd comments add <id> --kind handoff --author planner --json-file plan.json
 //	bd comments add <id> --kind handoff --json-file -          (stdin)
 //	bd comments <id> --kind handoff [--last] [--json]
+//	bd comments <id> --tokens [--json]          (see comments_tokens.go)
 //
 // The comments table has no kind column, so the kind is a header line at the
 // start of the stored text ("bd-kind: handoff"), followed by the body. See
@@ -43,6 +44,7 @@ func registerCommentKindFlags() {
 	commentCmd.Flags().String("json-file", "", commentAddJSONFileUsage)
 	commentsCmd.Flags().String("kind", "", "List only comments of this kind, as structured records")
 	commentsCmd.Flags().Bool("last", false, "With --kind: return only the most recent one")
+	commentsCmd.Flags().Bool("tokens", false, "Sum the kind tokens comments of this issue and its descendants (newest record per agent_id), by agent_type")
 }
 
 // kindedCommentText builds the stored text for `bd comments add --kind`. It

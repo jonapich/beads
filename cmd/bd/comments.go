@@ -75,7 +75,10 @@ Examples:
   bd comments add bd-123 "This is a comment"
 
   # Add a comment from a file
-  bd comments add bd-123 -f notes.txt`,
+  bd comments add bd-123 -f notes.txt
+
+  # Sum the agent token cost recorded on an issue and its descendants, by agent type
+  bd comments bd-123 --tokens --json`,
 	Args:          validateCommentsArgs,
 	SilenceUsage:  true,
 	SilenceErrors: true,
@@ -87,7 +90,14 @@ Examples:
 			}
 		}()
 
-		// Kinded listing reads through issueops.Reader on both routes.
+		// Token cost (and kinded listing below) read through issueops.Reader on both routes.
+		if tokens, _ := cmd.Flags().GetBool("tokens"); tokens {
+			last, _ := cmd.Flags().GetBool("last")
+			if kind, _ := cmd.Flags().GetString("kind"); kind != "" || last {
+				return HandleErrorRespectJSON("--tokens cannot be combined with --kind or --last")
+			}
+			return runCommentsTokens(rootCtx, args[0])
+		}
 		if kind, _ := cmd.Flags().GetString("kind"); kind != "" {
 			return runCommentsKind(rootCtx, cmd, args[0], kind)
 		}

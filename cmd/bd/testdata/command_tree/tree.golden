@@ -652,6 +652,12 @@ bd children
     |   bd children hq-abc123 --pretty # Show children in tree format
   flag --pretty type=bool default="false" usage="Show children in tree format"
 
+bd claude-hook
+  use: "claude-hook <event>"
+  short: "Run an internal Claude Code lifecycle hook"
+  hidden: true
+  runnable: true
+
 bd close
   use: "close [id...]"
   aliases: ["done"]
@@ -766,9 +772,13 @@ bd comments
     |
     |   # Add a comment from a file
     |   bd comments add bd-123 -f notes.txt
+    |
+    |   # Sum the agent token cost recorded on an issue and its descendants, by agent type
+    |   bd comments bd-123 --tokens --json
   flag --kind type=string default="" usage="List only comments of this kind, as structured records"
   flag --last type=bool default="false" usage="With --kind: return only the most recent one"
   flag --local-time type=bool default="false" usage="Show timestamps in local time instead of UTC"
+  flag --tokens type=bool default="false" usage="Sum the kind tokens comments of this issue and its descendants (newest record per agent_id), by agent_type"
 
 bd comments add
   use: "add [issue-id] [text...]"

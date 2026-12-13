@@ -1551,6 +1551,8 @@ var rootCmd = &cobra.Command{
 			"bootstrap",
 			"completion",
 			"context", // reads config files directly, does not need DB open
+			// claude-hook shells out to `bd comments add`; it never opens the store itself.
+			"claude-hook",
 			"codex-hook",
 			"cursor-hook", // shells out to `bd prime`; never opens the store itself
 			// "doctor" opts out via skipStoreAnnotation on its Command literal.

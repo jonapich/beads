@@ -159,6 +159,11 @@ bd comments bd-a1b2 --kind handoff --last --json   # the latest one only
 The kind is the first line of the stored comment (`bd-kind: handoff`), so
 kinded comments export, import and sync like any comment.
 
+The `tokens` kind is how agent token cost is recorded on a bead: a Claude Code
+hook posts one per subagent stop, and `bd comments bd-a1b2 --tokens` adds them up
+per role, for the bead and its descendants. See
+[Subagent token cost](/integrations/claude-code#subagent-token-cost).
+
 ## Waiting on the user
 
 Beads that need a human decision should stay out of agents' queues and show

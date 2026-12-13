@@ -58,6 +58,108 @@ The `--hook-json` flag wraps the output in the hook JSON envelope Claude Code ex
 bd setup claude --check
 ```
 
+## Subagent token cost
+
+bd can record what each Claude Code subagent cost, on the bead the agent worked on, and add it up per bead, per epic and per role (agent type). A hook runs when a subagent stops, reads the subagent's transcript, and stores its figures as a [kinded comment](/multi-agent/agent-memory) of kind `tokens`. Prices are out of scope: bd records tokens, and the usage fields a pricing script would need.
+
+### Wire the hook
+
+`bd setup claude` and the beads plugin do not install this hook. Add it to `.claude/settings.json` (project) or `~/.claude/settings.json` (global):
+
+```json
+{
+  "hooks": {
+    "SubagentStop": [
+      {
+        "matcher": "",
+        "hooks": [
+          { "type": "command", "command": "bd claude-hook SubagentStop", "async": true }
+        ]
+      }
+    ]
+  }
+}
+```
+
+`"async": true` makes Claude Code run the hook in the background and never wait for it, so recording the cost can never hold up an agent. `bd claude-hook` also prints nothing and always exits 0, so a failure cannot block a subagent either; failures go to a log file instead (see below). `bd` must be on `PATH` for Claude Code.
+
+The hook does nothing unless the session names the beads it works on in [`BEADS_FOCUS`](/reference/configuration#session-focus): the hook inherits it from the Claude Code process, and a session without it records nothing: the hook then reads no transcript and writes no log line. Set it in the environment Claude Code starts with, for example `BEADS_FOCUS="bd-12 bd-14" claude`, or in the dispatcher that launches the session. Exporting it from inside an agent's shell tool does not reach hooks.
+
+When `BEADS_FOCUS` holds several ids, the figures go to the first id, in `BEADS_FOCUS` order, that the subagent's prompt (the first user message of its transcript) names as a whole id; `bd-1` is never found in `bd-12` or `bd-1.2`, and a full stop after the id (`close bd-1.`) still matches. When the prompt names none of them, they go to the first id. An id the prompt names that `BEADS_FOCUS` does not hold never counts.
+
+### What is recorded
+
+Every stop of a subagent adds one comment of kind `tokens`, signed `hook · bd claude-hook`, whose body is this JSON object:
+
+```json
+{"agent_type":"coder","agent_id":"a1b2","tokens":123456,"tool_uses":42,"minutes":12.5,
+ "model":"claude-sonnet-5-5",
+ "usage":{"input_tokens":7,"cache_creation_input_tokens":1500,"cache_read_input_tokens":30000,"output_tokens":900}}
+```
+
+| Field | Meaning |
+|---|---|
+| `agent_type`, `agent_id` | From the hook payload; `agent_type` falls back to the `agentType` of the transcript's `.meta.json` file |
+| `tokens` | `input_tokens + cache_creation_input_tokens + cache_read_input_tokens + output_tokens` of the last model turn in the transcript, which is the figure Claude Code reports as the subagent's tokens. A resumed agent writes a new running total, not a delta. A whole number, or `null` when it could not be read |
+| `tool_uses` | The number of distinct tool calls in the transcript, or `null` |
+| `minutes` | From the first to the last timestamp in the transcript, rounded to 0.1, or `null` |
+| `model`, `usage` | The model and the four usage counts of that last turn. Left out when unknown |
+| `error` | Left out unless the figures could not be read, for example `no assistant usage in the transcript`. The figures are then `null` and the record is still posted, so a change in Claude Code's transcript format shows on the bead instead of vanishing |
+
+An agent that stops many times leaves many comments: bd has no comment edit or delete, so storage keeps every record as history, and the totals below count only the newest record of each agent. Records written by other tools count too, as long as they are kind `tokens` comments with the fields above; extra fields are ignored.
+
+### Read the totals
+
+```bash
+bd comments bd-12 --tokens          # text
+bd comments bd-12 --tokens --json   # the same, as JSON
+```
+
+The totals cover the bead and all its persistent descendants (children, grandchildren and so on, closed ones included). Wisps (ephemeral issues) are not walked, so records on a wisp never roll up.
+
+```text
+bd-12  1,234,567 tokens · 6 agents · 87 agent-min
+  coder      800,000  2 agents
+  advisor    434,567  3 agents
+  none             0  1 agent
+  (2 agents without figures)
+incl. 4 descendants: 1,100,000 tokens · 4 agents
+```
+
+`--json` returns three blocks, each with the same members. `self` is the agents whose newest record sits on the bead itself, `descendants` those whose newest record sits on a descendant (with the number of descendants read in `issues`), and `total` both. The same data as above:
+
+```json
+{"issue_id":"bd-12",
+ "self":{"tokens":134567,"agents":2,"unknown_agents":1,"tool_uses":20,"minutes":10,
+  "by_role":{"advisor":{"tokens":134567,"agents":2,"unknown_agents":1,"tool_uses":20,"minutes":10}}},
+ "descendants":{"issues":4,"tokens":1100000,"agents":4,"unknown_agents":1,"tool_uses":240,"minutes":77,
+  "by_role":{"coder":{"tokens":800000,"agents":2,"unknown_agents":0,"tool_uses":150,"minutes":50},
+             "advisor":{"tokens":300000,"agents":1,"unknown_agents":0,"tool_uses":60,"minutes":17},
+             "none":{"tokens":0,"agents":1,"unknown_agents":1,"tool_uses":30,"minutes":10}}},
+ "total":{"tokens":1234567,"agents":6,"unknown_agents":2,"tool_uses":260,"minutes":87,
+  "by_role":{"coder":{"tokens":800000,"agents":2,"unknown_agents":0,"tool_uses":150,"minutes":50},
+             "advisor":{"tokens":434567,"agents":3,"unknown_agents":1,"tool_uses":80,"minutes":27},
+             "none":{"tokens":0,"agents":1,"unknown_agents":1,"tool_uses":30,"minutes":10}}}}
+```
+
+`agents` counts every agent, those without a usable token figure included, and `unknown_agents` is the part of `agents` without one. `by_role` maps each `agent_type` to `{tokens, agents, unknown_agents, tool_uses, minutes}`; a record without an `agent_type` goes under `none`. bd does no role mapping: `coder-senior` and `coder` are two roles, and grouping them is up to the reader.
+
+`--tokens` cannot be combined with `--kind` or `--last`.
+
+### How the totals are deduplicated
+
+1. Only comments of kind `tokens` whose body is a JSON object count.
+2. Records are grouped by `agent_id` (a non-empty string after trimming). A record without one is an agent of its own and is never deduplicated.
+3. The newest record of a group counts: the highest `created_at`, and on a tie the later one in the bead's comment order; across beads, the root counts as earliest, then its descendants in breadth-first order (level by level).
+4. An agent's tokens count when its newest record has a whole number >= 0 in `tokens`. Otherwise the agent is counted in `unknown_agents` and adds 0. `tool_uses` and `minutes` are summed when they are numbers.
+5. Roll-up: the records of the root and of every descendant are pooled, and step 2 runs over the whole pool (the same `agent_id` on two beads counts once, newest wins). Each agent is then attributed to the bead that holds its newest record.
+
+Comments written before bd shipped the hook, by a script that posts `{agent_type, agent_id, tokens, tool_uses, minutes}` as a kind `tokens` comment, follow the same rules and need no migration.
+
+### Log
+
+The hook appends one UTC-stamped line per recorded stop, and one per failure, to `subagent-stop.log` in the `beads/claude-hooks` folder of your user cache directory (`~/.cache` on Linux, `~/Library/Caches` on macOS, `%LocalAppData%` on Windows). A failed post logs the bead, the error, and the record it could not store, so nothing is lost. If the hook seems to do nothing, check that `BEADS_FOCUS` is set in the session and read this file.
+
 ## How It Works
 
 1. **Session starts** → `bd prime` injects ~1-2k tokens of context

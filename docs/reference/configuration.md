@@ -363,7 +363,7 @@ With `BEADS_FOCUS` unset, or blank, every command behaves as it always did: an o
 | `bd heartbeat` | With no id, refreshes every id in the focus, in order. A bead with no live claim (open, closed, released or reclaimed) is skipped, which lets a lead heartbeat a whole bundle when it claimed only some of its beads. It exits non-zero when any id fails (an unknown id, or a bead someone else holds) or when none was refreshed. With `--json` the no-id form always prints an array of `{"id","status","owner"}`, `{"id","status":"skipped","reason":"not held"}` or `{"id","status":"error","error"}` entries; with an id typed, the output is the single object it always was. |
 | `bd show --current` | The primary, ahead of the in-progress, hooked and last-touched fallbacks. An unknown primary is an error naming the variable, never a silent fall-through. It also gives a script one validated id as JSON. |
 
-A hook that must pick one of several beads (for example by the ids a prompt names) reads and splits `$BEADS_FOCUS` itself with the rules above, then passes the id it chose explicitly.
+A hook that must pick one of several beads (for example by the ids a prompt names) reads and splits `$BEADS_FOCUS` itself with the rules above, then passes the id it chose explicitly. The Claude Code `SubagentStop` hook, `bd claude-hook`, does this to record each subagent's token cost on a bead, and does nothing when the variable is unset (see [Subagent token cost](/integrations/claude-code#subagent-token-cost)).
 
 ## Project-Level Settings (Database)
 
@@ -625,7 +625,7 @@ Selected commonly-used variables:
 | `BEADS_ACTOR` | Actor identity (preferred over `BD_ACTOR`, which is a deprecated alias) |
 | `BEADS_IDENTITY` | Sender identity for `bd mail` |
 | `BEADS_COMMENT_AUTHOR` | Default author for `bd comments add` and `bd comment` when `--author` is not given (see [Comment author](#comment-author)) |
-| `BEADS_FOCUS` | The beads this session works on, separated by spaces or commas, the first being the primary. `bd comments add`, `bd comment`, `bd heartbeat` and `bd show --current` default to it when no id is typed (see [Session focus](#session-focus)) |
+| `BEADS_FOCUS` | The beads this session works on, separated by spaces or commas, the first being the primary. `bd comments add`, `bd comment`, `bd heartbeat` and `bd show --current` default to it when no id is typed (see [Session focus](#session-focus)); also read by the Claude Code `SubagentStop` hook, which records token cost on the bead it names |
 | `BEADS_FSCK_TIMEOUT` | Runtime-only timeout for the pre-push `dolt fsck --quiet` integrity check (default `30s`) |
 | `BEADS_INIT_GATE_TIMEOUT` | How long `bd init` waits for another bd process (another init, or live commands on the same workspace or shared server) to release the workspace gate before refusing (default `60s`; accepts durations like `2m` or bare seconds like `90`) |
 | `BEADS_GATE_WAIT_TIMEOUT` | How long an ordinary bd command waits while a maintenance operation (`bd init`, backup restore, migrate, bootstrap — on the same workspace, or on any project sharing the server in shared-server mode) holds or is queued for the workspace gate, before failing (default `30s`; accepts durations like `1m` or bare seconds like `90`; `0` fails immediately, for scripts that want the old fail-fast behavior). Queued maintenance operations run one after another and a waiting command waits for all of them; a queued one only delays a command, never fails it, and stops queueing others after 10s if it cannot get in. Git hooks always fail fast |

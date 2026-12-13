@@ -22,6 +22,9 @@ Examples:
   # Add a comment from a file
   bd comments add bd-123 -f notes.txt
 
+  # Sum the agent token cost recorded on an issue and its descendants, by agent type
+  bd comments bd-123 --tokens --json
+
 ```
 bd comments [issue-id] [flags]
 bd comments [command]
@@ -33,6 +36,7 @@ bd comments [command]
       --kind string   List only comments of this kind, as structured records
       --last          With --kind: return only the most recent one
       --local-time    Show timestamps in local time instead of UTC
+      --tokens        Sum the kind tokens comments of this issue and its descendants (newest record per agent_id), by agent_type
 ```
 
 ## bd comments add
