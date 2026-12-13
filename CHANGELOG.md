@@ -5,6 +5,26 @@ All notable changes to the beads project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.5] - 2026-12-13
+
+Fork release. The Claude plugin gained a SubagentStop hook, and the plugin
+version follows bd's, so it is bumped to 1.3.5 for `/plugin update` to install
+it. The [Unreleased] entries below are in this release too.
+
+- The Claude plugin and `bd setup claude` install a SubagentStop hook that
+  records each subagent's token usage as a comment on the bead it worked.
+- `bd comments <id> --tokens` totals token usage by role and model, with a
+  bundle roll-up for beads worked as one unit (`bd show` prints a BUNDLE
+  block).
+- `BEADS_FOCUS` names the beads a session works on.
+- `bd comments <id> --findings` folds the review register (review,
+  code-review and triage comments) into open, fixed and dropped findings.
+- `bd stale --idle <duration>` counts comments and heartbeats as activity;
+  `bd close` records the landing commit; a bead can be sent back waiting on an
+  artifact.
+- `bd doctor` git-ignores `captures/` in the `.beads/.gitignore` template.
+- `bd export -o` warns when it writes a linked worktree's copy of the export.
+
 ## [Unreleased]
 
 ### Security

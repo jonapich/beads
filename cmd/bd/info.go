@@ -228,6 +228,19 @@ type VersionChange struct {
 // versionChanges contains agent-actionable changes for recent versions
 var versionChanges = []VersionChange{
 	{
+		Version: "1.3.5",
+		Date:    "2026-12-13",
+		Changes: []string{
+			"FORK: plugin and 'bd setup claude' install a SubagentStop hook that records the subagent's token usage as a comment on the bead it worked. The plugin version is bumped so '/plugin update' picks the hook up.",
+			"NEW: 'bd comments <id> --tokens' totals token usage by role and model, with a bundle roll-up for beads worked as one unit; 'bd show' prints a BUNDLE block for them.",
+			"NEW: BEADS_FOCUS names the beads a session works on.",
+			"NEW: review, code-review and triage comments carry a JSON register that is validated when written, and 'bd comments <id> --findings' folds it into what is open, fixed or dropped per round.",
+			"NEW: 'bd stale --idle <duration>' counts comments and heartbeats as activity; 'bd close' records the landing commit and lists closed work that is not on main; a bead can be sent back waiting on an artifact.",
+			"CHANGE: 'bd doctor' git-ignores captures/ in the .beads/.gitignore template.",
+			"CHANGE: 'bd export -o' warns when it writes a linked worktree's copy of the export.",
+		},
+	},
+	{
 		Version: "1.3.4",
 		Date:    "2026-11-04",
 		Changes: []string{
