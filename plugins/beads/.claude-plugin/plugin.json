@@ -39,6 +39,18 @@
           }
         ]
       }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bd claude-hook SubagentStop",
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }

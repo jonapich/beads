@@ -423,6 +423,7 @@ func TestClaudePluginManifestHookEvents(t *testing.T) {
 			Hooks   []struct {
 				Type    string `json:"type"`
 				Command string `json:"command"`
+				Async   bool   `json:"async"`
 			} `json:"hooks"`
 		} `json:"hooks"`
 	}
@@ -432,7 +433,11 @@ func TestClaudePluginManifestHookEvents(t *testing.T) {
 	for event, entries := range manifest.Hooks {
 		for _, entry := range entries {
 			for _, hook := range entry.Hooks {
-				got = append(got, fmt.Sprintf("%s matcher=%q %s: %s", event, entry.Matcher, hook.Type, hook.Command))
+				line := fmt.Sprintf("%s matcher=%q %s: %s", event, entry.Matcher, hook.Type, hook.Command)
+				if hook.Async {
+					line += " (async)"
+				}
+				got = append(got, line)
 			}
 		}
 	}
@@ -440,6 +445,7 @@ func TestClaudePluginManifestHookEvents(t *testing.T) {
 	want := []string{
 		`PreCompact matcher="" command: bd prime`,
 		`SessionStart matcher="" command: bd prime`,
+		`SubagentStop matcher="" command: bd claude-hook SubagentStop (async)`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("Claude plugin hooks changed:\ngot:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))

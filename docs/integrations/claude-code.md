@@ -64,7 +64,7 @@ bd can record what each Claude Code subagent cost, on the bead the agent worked 
 
 ### Wire the hook
 
-`bd setup claude` and the beads plugin do not install this hook. Add it to `.claude/settings.json` (project) or `~/.claude/settings.json` (global):
+The [beads plugin](/integrations/claude-code-plugin) wires this hook by default, so a project that uses the plugin needs nothing more. Where the plugin is not enabled, `bd setup claude` installs the same entry next to the `bd prime` hook, `bd setup claude --check` reports it, and `bd setup claude --remove` takes it back. Like the `bd prime` hook, the install skips it where the plugin already provides the hooks, so it never posts twice. For any other setup, add it by hand to `.claude/settings.json` (project) or `~/.claude/settings.json` (global):
 
 ```json
 {
@@ -82,6 +82,8 @@ bd can record what each Claude Code subagent cost, on the bead the agent worked 
 ```
 
 `"async": true` makes Claude Code run the hook in the background and never wait for it, so recording the cost can never hold up an agent. `bd claude-hook` also prints nothing and always exits 0, so a failure cannot block a subagent either; failures go to a log file instead (see below). `bd` must be on `PATH` for Claude Code.
+
+A project that already has its own `SubagentStop` token hook, such as one that posts the same comments from a script, should drop it once the plugin or `bd setup claude` provides this one: Claude Code runs every `SubagentStop` hook it finds, so both would record each subagent, and the comments would double. The totals still count each agent once (see the rule below), but the thread would carry two records per stop. The same goes for a hand-written entry beside the plugin: keep one of them.
 
 The hook does nothing unless the session names the beads it works on in [`BEADS_FOCUS`](/reference/configuration#session-focus): the hook inherits it from the Claude Code process, and a session without it records nothing: the hook then reads no transcript and writes no log line. Set it in the environment Claude Code starts with, for example `BEADS_FOCUS="bd-12 bd-14" claude`, or in the dispatcher that launches the session. Exporting it from inside an agent's shell tool does not reach hooks.
 

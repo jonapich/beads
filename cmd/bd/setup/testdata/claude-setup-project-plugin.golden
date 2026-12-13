@@ -77,6 +77,7 @@ result: ok
 --- stdout
 Installing Claude hooks globally...
 ✓ Registered SessionStart hook
+✓ Registered SubagentStop token hook
 ⚠ bd prime runs twice per session here
   Both the beads plugin (enabled in $ROOT/project/.claude/settings.json) and the hook in $ROOT/home/.claude/settings.json run it
   To run it once: turn the plugin off in $ROOT/project/.claude/settings.local.json, or enable it in $ROOT/home/.claude/settings.json and run bd setup claude --remove --global, then bd setup claude --global
@@ -110,6 +111,18 @@ Restart Claude Code for changes to take effect.
         ],
         "matcher": ""
       }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "async": true,
+            "command": "bd claude-hook SubagentStop",
+            "type": "command"
+          }
+        ],
+        "matcher": ""
+      }
     ]
   }
 }
@@ -118,6 +131,7 @@ Restart Claude Code for changes to take effect.
 result: ok
 --- stdout
 ✓ Global hooks installed: $ROOT/home/.claude/settings.json
+✓ SubagentStop token hook installed: $ROOT/home/.claude/settings.json
 ⚠ bd prime runs twice per session here
   Both the beads plugin (enabled in $ROOT/project/.claude/settings.json) and the hook in $ROOT/home/.claude/settings.json run it
   To run it once: turn the plugin off in $ROOT/project/.claude/settings.local.json, or enable it in $ROOT/home/.claude/settings.json and run bd setup claude --remove --global, then bd setup claude --global

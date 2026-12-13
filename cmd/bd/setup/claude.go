@@ -23,6 +23,15 @@ var (
 
 const claudeInstructionsFile = "CLAUDE.md"
 
+// The SubagentStop hook that records each subagent's token cost on its bead
+// (bd claude-hook). The beads plugin declares the same entry in plugin.json.
+// bd setup claude registers it wherever it registers the SessionStart hook,
+// as an async entry: Claude Code never waits for it.
+const (
+	claudeSubagentStopEvent   = "SubagentStop"
+	claudeSubagentStopCommand = "bd claude-hook SubagentStop"
+)
+
 var claudeAgentsIntegration = agentsIntegration{
 	name:         "Claude Code",
 	setupCommand: "bd setup claude",
@@ -542,6 +551,7 @@ func installClaude(env claudeEnv, global bool, stealth bool) error {
 			}
 			_, _ = fmt.Fprintf(env.stdout, "✓ Registered SessionStart hook in place of the old one: the beads plugin is enabled only in %s, and %s\n", plugin.path, needed)
 		}
+		addSubagentStopHook(env.stdout, hooks)
 	case plugin.enabled:
 		pluginManaged = true
 		_, _ = fmt.Fprintf(env.stdout, "✓ Beads plugin enabled in %s — hooks are plugin-managed, skipping\n", plugin.path)
@@ -566,6 +576,7 @@ func installClaude(env claudeEnv, global bool, stealth bool) error {
 		if addHookCommand(hooks, "SessionStart", command) {
 			_, _ = fmt.Fprintln(env.stdout, "✓ Registered SessionStart hook")
 		}
+		addSubagentStopHook(env.stdout, hooks)
 	}
 
 	// An install that leaves the hooks to the plugin adds no empty "hooks"
@@ -788,6 +799,7 @@ func checkClaude(env claudeEnv) error {
 		return errClaudeHooksMissing
 	}
 
+	reportSubagentStopHooks(env)
 	warnIfPrimeRunsTwice(env)
 
 	agentsEnv, integration := claudeCheckAgentsEnv(env, userLevelHooks)
@@ -1089,7 +1101,7 @@ func removeClaudeHooks(env claudeEnv, settingsPath string) error {
 		_, _ = fmt.Fprintf(env.stdout, "No hooks found in %s\n", settingsPath)
 		return nil
 	}
-	if !removeBdPrimeHooks(env.stdout, hooks) {
+	if !removeBeadsHooks(env.stdout, hooks) {
 		return nil
 	}
 
@@ -1133,7 +1145,7 @@ func removeLocalClaudeHooks(env claudeEnv, legacyPath string) bool {
 		return false
 	}
 	legacyHooks, ok := legacySettings["hooks"].(map[string]interface{})
-	if !ok || !removeBdPrimeHooks(env.stdout, legacyHooks) {
+	if !ok || !removeBeadsHooks(env.stdout, legacyHooks) {
 		return false
 	}
 	migrated, err := marshalSettings(legacySettings)
@@ -1145,6 +1157,69 @@ func removeLocalClaudeHooks(env claudeEnv, legacyPath string) bool {
 		return false
 	}
 	return true
+}
+
+// addSubagentStopHook registers the async SubagentStop token hook, reporting
+// to w when it added one.
+func addSubagentStopHook(w io.Writer, hooks map[string]interface{}) {
+	if addHookEntry(hooks, claudeSubagentStopEvent, claudeSubagentStopCommand, true) {
+		_, _ = fmt.Fprintln(w, "✓ Registered SubagentStop token hook")
+	}
+}
+
+// hasSubagentStopHook reports whether a settings file's SubagentStop hooks
+// run the token hook.
+func hasSubagentStopHook(settingsPath string) bool {
+	data, err := os.ReadFile(settingsPath) // #nosec G304 -- settingsPath is constructed from known safe locations, not user input
+	if err != nil {
+		return false
+	}
+	var settings map[string]interface{}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		return false
+	}
+	hooks, ok := settings["hooks"].(map[string]interface{})
+	if !ok {
+		return false
+	}
+	eventHooks, _ := hooks[claudeSubagentStopEvent].([]interface{})
+	for _, hook := range eventHooks {
+		hookMap, ok := hook.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		commands, _ := hookMap["hooks"].([]interface{})
+		for _, cmd := range commands {
+			if cmdMap, ok := cmd.(map[string]interface{}); ok && cmdMap["command"] == claudeSubagentStopCommand {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// reportSubagentStopHooks tells --check which of the settings files Claude
+// Code loads hooks from here run the SubagentStop token hook.
+func reportSubagentStopHooks(env claudeEnv) {
+	seen := map[string]bool{}
+	for _, path := range claudeHookSettingsPaths(env) {
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		if hasSubagentStopHook(path) {
+			_, _ = fmt.Fprintf(env.stdout, "✓ SubagentStop token hook installed: %s\n", path)
+		}
+	}
+}
+
+// removeBeadsHooks removes the hooks bd setup claude installs: every bd prime
+// variant (removeBdPrimeHooks) and the SubagentStop token hook. It reports
+// whether it removed any.
+func removeBeadsHooks(w io.Writer, hooks map[string]interface{}) bool {
+	removed := removeBdPrimeHooks(w, hooks)
+	// The call goes before ||, so a removal above never skips this one.
+	return removeHookCommand(w, hooks, claudeSubagentStopEvent, claudeSubagentStopCommand) || removed
 }
 
 // removeBdPrimeHooks removes every bd prime variant from the SessionStart and
@@ -1163,6 +1238,14 @@ func removeBdPrimeHooks(w io.Writer, hooks map[string]interface{}) bool {
 // addHookCommand adds a hook command to an event if not already present
 // Returns true if hook was added, false if already exists
 func addHookCommand(hooks map[string]interface{}, event, command string) bool {
+	return addHookEntry(hooks, event, command, false)
+}
+
+// addHookEntry is addHookCommand for a hook that may run asynchronously: with
+// async set, the entry carries "async": true, so Claude Code runs the command
+// in the background and never waits for it. An entry that already runs the
+// command counts as registered, whatever its async setting.
+func addHookEntry(hooks map[string]interface{}, event, command string, async bool) bool {
 	// Get or create event array
 	eventHooks, ok := hooks[event].([]interface{})
 	if !ok {
@@ -1192,14 +1275,16 @@ func addHookCommand(hooks map[string]interface{}, event, command string) bool {
 	}
 
 	// Add bd hook to array
+	entry := map[string]interface{}{
+		"type":    "command",
+		"command": command,
+	}
+	if async {
+		entry["async"] = true
+	}
 	newHook := map[string]interface{}{
 		"matcher": "",
-		"hooks": []interface{}{
-			map[string]interface{}{
-				"type":    "command",
-				"command": command,
-			},
-		},
+		"hooks":   []interface{}{entry},
 	}
 
 	eventHooks = append(eventHooks, newHook)

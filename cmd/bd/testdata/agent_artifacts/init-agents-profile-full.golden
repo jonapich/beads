@@ -15,6 +15,18 @@
         ],
         "matcher": ""
       }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "async": true,
+            "command": "bd claude-hook SubagentStop",
+            "type": "command"
+          }
+        ],
+        "matcher": ""
+      }
     ]
   }
 }
@@ -126,6 +138,7 @@ _Add your project-specific conventions here_
 exit: 0
 --- stdout
 ✓ Project hooks installed: $PROJECT/.claude/settings.json
+✓ SubagentStop token hook installed: $PROJECT/.claude/settings.json
 ✓ Claude Code integration installed: $PROJECT/CLAUDE.md (current)
 --- stderr
 (empty)

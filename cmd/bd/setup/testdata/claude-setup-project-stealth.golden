@@ -7,6 +7,7 @@ result: ok
 --- stdout
 Installing Claude hooks for this project...
 ✓ Registered SessionStart hook
+✓ Registered SubagentStop token hook
 Installing Claude Code integration...
 ✓ Created new CLAUDE.md with beads integration
 
@@ -28,6 +29,18 @@ Restart Claude Code for changes to take effect.
         "hooks": [
           {
             "command": "bd prime --stealth --hook-json",
+            "type": "command"
+          }
+        ],
+        "matcher": ""
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "async": true,
+            "command": "bd claude-hook SubagentStop",
             "type": "command"
           }
         ],
@@ -68,6 +81,7 @@ _Add your project-specific conventions here_
 result: ok
 --- stdout
 ✓ Project hooks installed: $ROOT/project/.claude/settings.json
+✓ SubagentStop token hook installed: $ROOT/project/.claude/settings.json
 ✓ Claude Code integration installed: $ROOT/project/CLAUDE.md (current)
 --- stderr
 (empty)
@@ -78,6 +92,7 @@ result: ok
 --- stdout
 Removing Claude hooks from project...
 ✓ Removed SessionStart hook
+✓ Removed SubagentStop hook
 Removing Claude Code integration from $ROOT/project/CLAUDE.md...
 ✓ Removed beads section from CLAUDE.md
 ✓ Claude hooks removed

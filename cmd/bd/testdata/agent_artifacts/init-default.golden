@@ -15,6 +15,18 @@
         ],
         "matcher": ""
       }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "async": true,
+            "command": "bd claude-hook SubagentStop",
+            "type": "command"
+          }
+        ],
+        "matcher": ""
+      }
     ]
   }
 }
@@ -126,6 +138,7 @@ _Add your project-specific conventions here_
 exit: 0
 --- stdout
 ✓ Project hooks installed: $PROJECT/.claude/settings.json
+✓ SubagentStop token hook installed: $PROJECT/.claude/settings.json
 ✓ Claude Code integration installed: $PROJECT/CLAUDE.md (current)
 --- stderr
 (empty)
@@ -136,6 +149,7 @@ exit: 0
 --- stdout
 Installing Claude hooks for this project...
 ✓ Hook already registered: SessionStart
+✓ Hook already registered: SubagentStop
 Installing Claude Code integration...
 ✓ CLAUDE.md already has the current beads section
 
@@ -156,6 +170,7 @@ exit: 0
 --- stdout
 Removing Claude hooks from project...
 ✓ Removed SessionStart hook
+✓ Removed SubagentStop hook
 Removing Claude Code integration from $PROJECT/CLAUDE.md...
 ✓ Removed beads section from CLAUDE.md
 ✓ Claude hooks removed
@@ -202,6 +217,7 @@ exit: 0
 --- stdout
 Installing Claude hooks for this project...
 ✓ Registered SessionStart hook
+✓ Registered SubagentStop token hook
 Installing Claude Code integration...
 ✓ Added beads section to existing CLAUDE.md
 
@@ -223,6 +239,18 @@ Restart Claude Code for changes to take effect.
         "hooks": [
           {
             "command": "bd prime --hook-json",
+            "type": "command"
+          }
+        ],
+        "matcher": ""
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "async": true,
+            "command": "bd claude-hook SubagentStop",
             "type": "command"
           }
         ],
@@ -262,6 +290,7 @@ _Add your project-specific conventions here_
 exit: 0
 --- stdout
 ✓ Project hooks installed: $PROJECT/.claude/settings.json
+✓ SubagentStop token hook installed: $PROJECT/.claude/settings.json
 ✓ Claude Code integration installed: $PROJECT/CLAUDE.md (current)
 --- stderr
 (empty)

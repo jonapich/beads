@@ -32,6 +32,7 @@ result: ok
 --- stdout
 Installing Claude hooks globally...
 ✓ Registered SessionStart hook
+✓ Registered SubagentStop token hook
 Installing Claude Code integration...
 ✓ Added beads section to existing CLAUDE.md
 
@@ -66,6 +67,18 @@ Answer tersely.
         ],
         "matcher": ""
       }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "async": true,
+            "command": "bd claude-hook SubagentStop",
+            "type": "command"
+          }
+        ],
+        "matcher": ""
+      }
     ]
   }
 }
@@ -74,6 +87,7 @@ Answer tersely.
 result: ok
 --- stdout
 ✓ Project hooks installed: $ROOT/project/.claude/settings.json
+✓ SubagentStop token hook installed: $ROOT/home/.claude/settings.json
 ✓ Claude Code integration installed: $ROOT/project/CLAUDE.md (current)
 --- stderr
 (empty)
@@ -84,6 +98,7 @@ result: ok
 --- stdout
 Removing Claude hooks globally...
 ✓ Removed SessionStart hook
+✓ Removed SubagentStop hook
 Removing Claude Code integration from $ROOT/home/.claude/CLAUDE.md...
 ✓ Removed beads section from CLAUDE.md
 ✓ Claude hooks removed
