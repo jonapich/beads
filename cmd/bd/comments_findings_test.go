@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -385,5 +386,56 @@ func TestPrintFindingsReport(t *testing.T) {
 		"(1 review comment without structured findings)\n"
 	if out != want {
 		t.Errorf("text output:\n got:\n%s\nwant:\n%s", out, want)
+	}
+}
+
+// A finding whose line is not a valid line number shows no line, as bv does
+// (pkg/agentdesk/review.go revLine): the finding itself and the record stay.
+func TestFoldFindingsDropsAnInvalidLine(t *testing.T) {
+	tests := []struct {
+		name string
+		line string // the raw JSON value of "line"
+		want int    // 0 = no line
+	}{
+		{"2^31", `2147483648`, 0},
+		{"2^31-1", `2147483647`, 2147483647},
+		{"zero", `0`, 0},
+		{"negative", `-1`, 0},
+		{"fraction", `1.5`, 0},
+		{"digit string", `"12"`, 12},
+		{"non-digit string", `"4a"`, 0},
+		{"whole float", `12.0`, 12},
+		{"boolean", `true`, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rep := foldFindings("x-1", []findingComment{
+				findingsComment(1, "review", "a", `{"round":1,"findings":[`+
+					`{"id":"R1-1","severity":"blocking","file":"a.go","line":`+tt.line+`,"summary":"s"},`+
+					`{"id":"R1-2","severity":"nit","summary":"other"}]}`),
+			})
+			if len(rep.Findings) != 2 {
+				t.Fatalf("the finding must be kept: %+v", rep.Findings)
+			}
+			f := rep.Findings[0]
+			if f.Line != tt.want || f.File != "a.go" || f.Summary != "s" || f.Status != "open" {
+				t.Errorf("R1-1 = %+v, want line %d", f, tt.want)
+			}
+			b, err := json.Marshal(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if hasLine := strings.Contains(string(b), `"line"`); hasLine != (tt.want != 0) {
+				t.Errorf("json %s: line present = %v, want %v", b, hasLine, tt.want != 0)
+			}
+			out := captureStdout(t, func() error { printFindingsReport(rep); return nil })
+			wantLoc := "a.go"
+			if tt.want != 0 {
+				wantLoc += ":" + strconv.Itoa(tt.want)
+			}
+			if !strings.Contains(out, "  "+wantLoc+"  ") || (tt.want == 0 && strings.Contains(out, "a.go:")) {
+				t.Errorf("text output lacks location %q:\n%s", wantLoc, out)
+			}
+		})
 	}
 }

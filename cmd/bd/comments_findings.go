@@ -429,7 +429,11 @@ func parseReviewRecord(kind, body string) (reviewRecord, bool) {
 		f.Summary, _ = fieldString(e.obj, "summary")
 		f.Fix, _ = fieldString(e.obj, "fix")
 		if raw, ok := jsonField(e.obj, "line"); ok {
-			f.Line, _ = jsonLine(raw)
+			// An invalid line (jsonLine says no) is dropped, not kept as the
+			// number it half-parsed to; bv shows no line for it either.
+			if n, ok := jsonLine(raw); ok {
+				f.Line = n
+			}
 		}
 		e.finding = f
 		rec.findings = append(rec.findings, e.reviewEntry)
