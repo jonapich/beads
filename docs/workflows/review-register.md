@@ -62,7 +62,7 @@ optional, and any other field is allowed and kept in the comment.
 | `severity` | Required: `blocking`, `should-fix` or `nit`. |
 | `summary` | Required, not empty. |
 | `file` | Optional string. |
-| `line` | Optional whole number >= 1. A string of digits (`"42"`) is accepted and read as the number. |
+| `line` | Optional whole number from 1 to 2147483647. A string of digits (`"42"`) is accepted and read as the number. A line outside that range shows no line. |
 | `fix` | Optional: what the reviewer suggests. |
 
 ### Triage record

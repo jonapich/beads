@@ -108,15 +108,16 @@ func rawString(raw json.RawMessage) (string, bool) {
 	return strings.TrimSpace(s), true
 }
 
-// jsonLine reads a line number: a whole number >= 1, or a string of digits
-// (normalised to the number).
+// jsonLine reads a line number: a whole number from 1 to 2^31-1, given as a
+// JSON number or as a string of digits (normalised to the number). The same
+// bound holds on both paths, and in bv.
 func jsonLine(raw json.RawMessage) (int, bool) {
 	if n, ok := wholeJSONNumber(raw); ok {
 		return int(n), n >= 1 && n < 1<<31
 	}
 	if s, ok := rawString(raw); ok && lineDigitsRe.MatchString(s) {
 		n, err := strconv.Atoi(s)
-		return n, err == nil && n >= 1
+		return n, err == nil && n >= 1 && n < 1<<31
 	}
 	return 0, false
 }

@@ -403,6 +403,8 @@ func TestFoldFindingsDropsAnInvalidLine(t *testing.T) {
 		{"negative", `-1`, 0},
 		{"fraction", `1.5`, 0},
 		{"digit string", `"12"`, 12},
+		{"digit string 2^31-1", `"2147483647"`, 2147483647},
+		{"digit string 2^31", `"2147483648"`, 0},
 		{"non-digit string", `"4a"`, 0},
 		{"whole float", `12.0`, 12},
 		{"boolean", `true`, 0},
