@@ -867,6 +867,15 @@ it. The [Unreleased] entries below are in this release too.
 
 ### Changed
 
+- **`bd comments add` refuses review-register comments the register cannot
+  use.** A `review`, `code-review` or `triage` comment whose body is not one
+  JSON register record (prose, other JSON, an object with none of the record's
+  arrays), or whose `confirmed`, `still_open` or decision id names no finding
+  raised on the bead, used to be stored and then counted as an unstructured
+  review or an orphan. It is now refused with the position of the bad text or
+  the unknown ids, and nothing is stored. Set `review.register-check` to `warn`
+  to store it with a warning, or `none` for the old behaviour. Comments
+  already stored keep folding as before.
 - **`bd signoff --dispute` files the follow-up under its nearest open
   ancestor.** The follow-up used to be a top-level bead, so it fell out of the
   epic and out of `bd ready --parent <epic>`. It is now a child of the disputed

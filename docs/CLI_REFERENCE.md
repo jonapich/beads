@@ -611,6 +611,9 @@ Examples:
   # Show the review register: findings and triage decisions, open / fixed / dropped by round
   bd comments bd-123 --findings --json
 
+Records that cannot enter the register are refused when added (see bd comments
+add --help).
+
 ```
 bd comments [issue-id] [flags]
 bd comments [command]
@@ -644,6 +647,13 @@ id only when it is shaped like one, otherwise every argument is comment text.
 An id you name always wins. Pass the text with -f (or --json-file with --kind)
 to be sure it is never read as an id. With BEADS_FOCUS unset, an omitted id is
 an error.
+
+Kinds review, code-review and triage feed the review register (bd comments &lt;id&gt;
+--findings). Their body must be one JSON register record; prose, other JSON, an
+object without the record's arrays, and a confirmed / still_open / decision id
+that names no finding raised on the bead are refused. Config
+review.register-check: warn stores them with a warning, none stores them
+silently.
 
 Examples:
   # Add a comment

@@ -136,6 +136,10 @@ var YamlOnlyKeys = map[string]bool{
 	// that must, and what a question that does not draws (warn | error | none).
 	"choices.labels":     true,
 	"choices.on-missing": true,
+	// What bd comments add does with a review, code-review or triage comment
+	// the review register cannot use (error | warn | none). Read through viper
+	// by cmd/bd, so it must be yaml like the keys above.
+	"review.register-check": true,
 
 	// Backup settings (must be in yaml so GetValueSource can detect overrides)
 	"backup.enabled":            true,

@@ -127,6 +127,10 @@ func addCommentProxied(ctx context.Context, id, author, text string) (*types.Com
 	if err != nil {
 		return nil, nil, err
 	}
+	// The same review-register pre-flight as addCommentDirect.
+	if err := registerPreflight(ctx, proxiedIssueReader, issue.ID, text); err != nil {
+		return nil, nil, err
+	}
 	commenter, err := proxiedCommenter()
 	if err != nil {
 		return nil, nil, err

@@ -89,11 +89,50 @@ a bad one with an error that names the finding:
 invalid review record: finding R1-3: severity "major" (want blocking, should-fix or nit)
 ```
 
-Only a body that is a JSON object with one of the arrays above is checked. A
-prose comment, JSON that is not an object, an object without those arrays (a
-bare `{"verdict":"APPROVE"}`) and every other kind are stored as they are, so
-existing prose reviews keep working. A `round` that is present must be a whole
-number >= 1, and an array field must be an array (`null` counts as absent).
+A `round` that is present must be a whole number >= 1, and an array field must
+be an array (`null` counts as absent).
+
+Two more things are refused, because the register could not use them:
+
+- **A body that is not a register record.** The kinds `review`, `code-review`
+  and `triage` take one JSON object with one of the arrays above. Prose, JSON
+  that is not an object, trailing data after the object, and an object without
+  those arrays (a bare `{"verdict":"APPROVE"}`; a review with no findings says
+  `"findings": []`) are refused, with the line and column where the text stopped
+  being JSON:
+
+  ```text
+  kind review takes one JSON object (a register record); the body is not JSON: invalid character 'L' looking for beginning of value at line 1, column 1
+  ```
+
+- **An id that names no finding raised on the bead.** A `confirmed` or
+  `still_open` id of a review, and the id of a triage decision, must be a
+  finding that an earlier `review` or `code-review` comment of the same bead
+  raised in its `findings` (`R` and `C` ids alike; the same round's review
+  counts for its triage). The record's own `findings` do not count for its own
+  `confirmed`, and an id seen only in a decision or a confirmation was never
+  raised. Every such id is named at once:
+
+  ```text
+  invalid triage record: decision R1-9 names no finding raised on bd-a1b2 (raised: R1-1, R1-2)
+  ```
+
+  On a bead whose reviews are all prose, the error says so and asks you to post
+  the review again as a JSON record first.
+
+Nothing is stored when a record is refused. The same text is checked whether it
+comes from a text argument, `-f`, `--json-file`, or a plain comment that starts
+with a `bd-kind: review` header line.
+
+The config key `review.register-check` sets what happens: `error` (the default)
+refuses, `warn` stores the comment and prints a warning, and `none` stores it
+silently, as before the check, for a project that keeps prose reviews. The
+field checks of the first paragraph (a bad severity, a bad id shape) hold
+whatever this key says, except that under `none` a plain comment that starts
+with a `bd-kind:` header line is stored unchecked, as before.
+
+Comments stored before this check keep folding as they did: prose reviews stay
+in `unstructured_reviews`, and orphan rows stay orphans.
 
 ## Read the register
 
@@ -165,8 +204,11 @@ lists them. A tool that wants the same answer (`bv` does) applies these rules:
 5. The newest event wins. A decision or confirmation for an id that was never
    raised is kept as an orphan row, with the status the event gives and an empty
    summary and severity, and counts in `orphans`, so data is never lost
-   silently. If the finding is raised afterwards, the row takes the round,
-   kind, author and `raised_at` of that raise and keeps its status.
+   silently. `bd comments add` no longer writes one unless
+   `review.register-check` is `warn` or `none`, so orphans come from those
+   modes or from comments stored before the check. If the finding is raised
+   afterwards, the row takes the round, kind, author and `raised_at` of that
+   raise and keeps its status.
 6. An entry without an id is skipped, so a record written before validation, or
    by another tool, still folds.
 

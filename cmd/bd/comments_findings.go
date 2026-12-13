@@ -13,22 +13,35 @@ package main
 // comments itself and must stay identical to foldFindings.
 //
 // A comment of these kinds whose body is prose (or JSON that is not a record)
-// stays valid: it is not validated and the fold ignores it, except that a
-// review or code-review one is counted in unstructured_reviews.
+// is not validated by validateReviewRecord and the fold ignores it, except that
+// a review or code-review one is counted in unstructured_reviews. Such a
+// comment is no longer accepted when it is added: registerPreflight refuses it
+// (and a confirmed / still_open / decision id that names no raised finding)
+// unless review.register-check is warn or none. Comments stored before that
+// check keep folding as before.
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/steveyegge/beads/internal/config"
 	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/issueops"
 )
+
+// cfgReviewRegisterCheck is what a write of the review, code-review or triage
+// kinds does when the register cannot use it (a body that is not a register
+// record, or an id that names no raised finding).
+const cfgReviewRegisterCheck = "review.register-check" // error (default) | warn | none
 
 // The comment kinds of the register.
 const (
@@ -294,6 +307,234 @@ func validateDecisions(items []json.RawMessage, fail func(string, ...any) error)
 }
 
 func validSeverity(s string) bool { return s == "blocking" || s == "should-fix" || s == "nit" }
+
+// reviewRegisterCheck is the policy for a review, code-review or triage comment
+// the register cannot use: error (the default, and what an unknown value
+// reads as) refuses it, warn stores it with a warning, none stores it silently.
+func reviewRegisterCheck() string {
+	switch mode := strings.ToLower(strings.TrimSpace(config.GetString(cfgReviewRegisterCheck))); mode {
+	case "warn", "none":
+		return mode
+	}
+	return "error"
+}
+
+// jsonSyntaxWhere describes a JSON parse error of body with the line and column
+// it stopped at, so the position maps onto what the author wrote. An error
+// that is not a syntax error is returned as it reads.
+func jsonSyntaxWhere(body string, err error) string {
+	var se *json.SyntaxError
+	if !errors.As(err, &se) {
+		return err.Error()
+	}
+	// Offset counts the bytes read, so the byte at fault is the one before it;
+	// a body that ends too soon points just past its last byte.
+	idx := int(se.Offset) - 1
+	if strings.HasPrefix(se.Error(), "unexpected end") {
+		idx = len(body)
+	}
+	idx = max(0, min(idx, len(body)))
+	line := strings.Count(body[:idx], "\n") + 1
+	col := utf8.RuneCountInString(body[strings.LastIndex(body[:idx], "\n")+1:idx]) + 1
+	return fmt.Sprintf("%s at line %d, column %d", se.Error(), line, col)
+}
+
+// jsonTypeName names the JSON type of a decoded value.
+func jsonTypeName(v any) string {
+	switch v.(type) {
+	case []any:
+		return "array"
+	case string:
+		return "string"
+	case float64:
+		return "number"
+	case bool:
+		return "boolean"
+	case nil:
+		return "null"
+	}
+	return "object"
+}
+
+// checkRegisterBody is the strict layer on top of validateReviewRecord: the
+// body of a comment of kind review, code-review or triage must be one JSON
+// object that is a register record, the shape the fold reads. Prose, other
+// JSON, trailing data and an object with none of the record's arrays all land
+// in unstructured_reviews (or nowhere), so they are refused when written. The
+// body is parsed as given, so the position it reports is the author's.
+func checkRegisterBody(kind, body string) error {
+	var v any
+	if err := json.Unmarshal([]byte(body), &v); err != nil {
+		return fmt.Errorf("kind %s takes one JSON object (a register record); the body is not JSON: %s", kind, jsonSyntaxWhere(body, err))
+	}
+	if _, isObject := v.(map[string]any); !isObject {
+		return fmt.Errorf("kind %s takes one JSON object (a register record); the body is a JSON %s", kind, jsonTypeName(v))
+	}
+	obj, _ := jsonObject(body)
+	if kind == triageKind {
+		if raw, ok := jsonField(obj, "decisions"); !ok || !isJSONArray(raw) {
+			return fmt.Errorf("kind %s takes a register record: the object has no decisions array", kind)
+		}
+		return nil
+	}
+	for _, k := range []string{"findings", "confirmed", "still_open"} {
+		if raw, ok := jsonField(obj, k); ok && isJSONArray(raw) {
+			return nil
+		}
+	}
+	return fmt.Errorf("kind %s takes a register record: the object has none of findings, confirmed or still_open (a %s with no findings says \"findings\": [])", kind, kind)
+}
+
+func isJSONArray(raw json.RawMessage) bool {
+	_, ok := jsonArray(raw)
+	return ok
+}
+
+// registerRef is one id of a record that points at a finding raised earlier.
+type registerRef struct{ label, id string }
+
+// registerRefs lists the ids a record being added must find already raised:
+// a review's confirmed and still_open, a triage's decisions. A review's own
+// findings are never refs (raising a new id, or re-raising an old one to
+// update it, stays free).
+func registerRefs(kind, body string) []registerRef {
+	rec, ok := parseReviewRecord(kind, body)
+	if !ok {
+		return nil
+	}
+	var refs []registerRef
+	for _, e := range rec.confirmed {
+		refs = append(refs, registerRef{"confirmed", e.id})
+	}
+	for _, e := range rec.stillOpen {
+		refs = append(refs, registerRef{"still_open", e.id})
+	}
+	for _, e := range rec.decisions {
+		refs = append(refs, registerRef{"decision", e.id})
+	}
+	return refs
+}
+
+// raisedFindings lists, in order, the ids of the findings entries of the
+// comments that fold as a review or code-review record: the rows foldFindings
+// marks raised. Triage comments and ids seen only in a confirmed, still_open or
+// decision (orphans) never count. unreadable counts the review and code-review
+// comments that are not a record.
+func raisedFindings(comments []findingComment) (ids []string, set map[string]bool, unreadable int) {
+	set = map[string]bool{}
+	for _, c := range comments {
+		kind, body := splitCommentKind(c.Text)
+		if !isFindingKind(kind) {
+			continue
+		}
+		rec, ok := parseReviewRecord(kind, body)
+		if !ok {
+			unreadable++
+			continue
+		}
+		for _, e := range rec.findings {
+			if !set[e.id] {
+				set[e.id] = true
+				ids = append(ids, e.id)
+			}
+		}
+	}
+	return ids, set, unreadable
+}
+
+// maxRaisedListed caps the raised ids an error lists.
+const maxRaisedListed = 20
+
+// unknownRefsError is nil when every ref names a finding raised in comments
+// (the bead's comments before the one being added); otherwise it names every
+// ref that does not, once each, in record order.
+func unknownRefsError(kind, issueID string, refs []registerRef, comments []findingComment) error {
+	raised, set, unreadable := raisedFindings(comments)
+	var bad []string
+	seen := map[registerRef]bool{}
+	for _, r := range refs {
+		if set[r.id] || seen[r] {
+			continue
+		}
+		seen[r] = true
+		bad = append(bad, r.label+" "+r.id)
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	verb := "name"
+	if len(bad) == 1 {
+		verb = "names"
+	}
+	where := fmt.Sprintf("no finding is raised on %s yet", issueID)
+	if len(raised) > 0 {
+		list := strings.Join(raised[:min(len(raised), maxRaisedListed)], ", ")
+		if len(raised) > maxRaisedListed {
+			list += ", ..."
+		}
+		where = "raised: " + list
+	}
+	msg := fmt.Sprintf("invalid %s record: %s %s no finding raised on %s (%s)", kind, strings.Join(bad, ", "), verb, issueID, where)
+	if len(raised) == 0 && unreadable > 0 {
+		msg += fmt.Sprintf("; its %s cannot be read as a register record, so post the review again as a JSON record first", countNoun(unreadable, "review comment"))
+	}
+	return errors.New(msg)
+}
+
+// registerPreflight checks the FINAL stored text of a comment about to be
+// added to issueID, on both write routes (addCommentDirect and
+// addCommentProxied), so a header typed into plain text is covered too. Only
+// the kinds review, code-review and triage are looked at. review.register-check
+// none returns at once; otherwise validateReviewRecord runs as it always did,
+// then checkRegisterBody and the ids check, which error refuses and warn only
+// reports.
+//
+// The ids check reads the bead's comments in a transaction of its own and the
+// write is another. That is safe: comments are append-only, so the raised set
+// only grows, and the worst case is a false refusal when a raise lands in
+// between, which a retry passes.
+func registerPreflight(ctx context.Context, reader func() (issueops.Reader, error), issueID, text string) error {
+	kind, body := splitCommentKind(text)
+	if !isFindingKind(kind) && kind != triageKind {
+		return nil
+	}
+	mode := reviewRegisterCheck()
+	if mode == "none" {
+		return nil
+	}
+	if err := validateReviewRecord(kind, body); err != nil {
+		return err
+	}
+	refuse := func(err error) error {
+		if mode == "warn" {
+			fmt.Fprintf(os.Stderr, "warning: %v (stored anyway: %s is warn)\n", err, cfgReviewRegisterCheck) //nolint:gosec // G705: stderr, not a browser context
+			return nil
+		}
+		return err
+	}
+	if err := checkRegisterBody(kind, body); err != nil {
+		return refuse(err)
+	}
+	refs := registerRefs(kind, body)
+	if len(refs) == 0 {
+		return nil // a pure raise reads nothing
+	}
+	rd, err := reader()
+	if err != nil {
+		return err
+	}
+	details, err := rd.Get(ctx, issueops.GetRequest{ID: issueID, IncludeComments: true, BriefDeps: true})
+	if err != nil {
+		return err
+	}
+	if details == nil {
+		return fmt.Errorf("%s not found", issueID)
+	}
+	if err := unknownRefsError(kind, issueID, refs, toFindingComments(details.Comments)); err != nil {
+		return refuse(err)
+	}
+	return nil
+}
 
 // findingComment is one comment of the bead, as the fold reads it.
 type findingComment struct {

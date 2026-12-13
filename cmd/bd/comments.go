@@ -81,7 +81,10 @@ Examples:
   bd comments bd-123 --tokens --json
 
   # Show the review register: findings and triage decisions, open / fixed / dropped by round
-  bd comments bd-123 --findings --json`,
+  bd comments bd-123 --findings --json
+
+Records that cannot enter the register are refused when added (see bd comments
+add --help).`,
 	Args:          validateCommentsArgs,
 	SilenceUsage:  true,
 	SilenceErrors: true,
@@ -273,6 +276,13 @@ An id you name always wins. Pass the text with -f (or --json-file with --kind)
 to be sure it is never read as an id. With BEADS_FOCUS unset, an omitted id is
 an error.
 
+Kinds review, code-review and triage feed the review register (bd comments <id>
+--findings). Their body must be one JSON register record; prose, other JSON, an
+object without the record's arrays, and a confirmed / still_open / decision id
+that names no finding raised on the bead are refused. Config
+review.register-check: warn stores them with a warning, none stores them
+silently.
+
 Examples:
   # Add a comment
   bd comments add bd-123 "Working on this now"
@@ -401,6 +411,12 @@ Examples:
 // the per-write commit batch mode is there to avoid. Both comment commands come
 // through this function, so the policy is stated once.
 func addCommentDirect(ctx context.Context, st storage.DoltStorage, issueID, author, text string) (*types.Comment, error) {
+	// A review-register comment the register cannot use is refused before
+	// anything is written (see registerPreflight). The reader is the caller's
+	// store's, so a prefix-routed write reads the store that holds the issue.
+	if err := registerPreflight(ctx, st.IssueReader, issueID, text); err != nil {
+		return nil, err
+	}
 	opsCtx, err := issueOpsContext(ctx)
 	if err != nil {
 		return nil, err

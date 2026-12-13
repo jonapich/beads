@@ -236,10 +236,11 @@ per role, for the bead and its descendants. See
 [Subagent token cost](/integrations/claude-code#subagent-token-cost).
 
 The `review`, `code-review` and `triage` kinds can carry a structured record of
-review findings and the decisions taken on them. A body that is a JSON record
-is validated when written, and `bd comments bd-a1b2 --findings` folds the
-comments into what is open, fixed or dropped per round. Prose bodies of those
-kinds stay valid. See [Review register](/workflows/review-register).
+review findings and the decisions taken on them. The body must be a JSON
+record, validated when written (prose, and ids that name no finding raised on
+the bead, are refused unless `review.register-check` is `warn` or `none`), and
+`bd comments bd-a1b2 --findings` folds the comments into what is open, fixed or
+dropped per round. See [Review register](/workflows/review-register).
 
 ## Bundles
 

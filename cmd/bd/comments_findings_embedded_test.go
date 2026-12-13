@@ -12,8 +12,8 @@ import (
 
 // TestEmbeddedCommentsFindings posts a review, a triage and a re-review as
 // kinded comments, reads the register back with `bd comments --findings`, and
-// checks that a malformed record is refused while prose of the same kinds is
-// stored and ignored.
+// checks that a malformed record, prose and an id that names no raised finding
+// are refused, and that review.register-check none or warn stores them.
 func TestEmbeddedCommentsFindings(t *testing.T) {
 	if os.Getenv("BEADS_TEST_EMBEDDED_DOLT") != "1" {
 		t.Skip("set BEADS_TEST_EMBEDDED_DOLT=1 to run embedded dolt integration tests")
@@ -46,14 +46,85 @@ func TestEmbeddedCommentsFindings(t *testing.T) {
 		}
 	})
 
-	t.Run("prose of the three kinds is stored and ignored", func(t *testing.T) {
+	t.Run("prose of the three kinds is refused and stores nothing", func(t *testing.T) {
+		before := bdRunOK(t, bd, dir, "comments", issue.ID, "--json")
 		for _, kind := range []string{"review", "code-review", "triage"} {
-			bdRunOK(t, bd, dir, "comments", "add", issue.ID, "--kind", kind, "--author", "advisor", "Looks fine to me, R1-1 fix.")
+			_, stderr, code := bdTokensRun(t, bd, dir, nil, "", "comments", "add", issue.ID, "--kind", kind, "--author", "advisor", "Looks fine to me, R1-1 fix.")
+			if code == 0 || !strings.Contains(stderr, "kind "+kind+" takes one JSON object (a register record); the body is not JSON: invalid character 'L' looking for beginning of value at line 1, column 1") {
+				t.Errorf("%s prose: exit %d, stderr %q", kind, code, stderr)
+			}
 		}
-		bdRunOK(t, bd, dir, "comments", "add", issue.ID, "--kind", "review", "--author", "advisor", `["R1-1"]`)
+		for body, want := range map[string]string{
+			`["R1-1"]`:              "the body is a JSON array",
+			`"ok"`:                  "the body is a JSON string",
+			`{"verdict":"APPROVE"}`: `"findings": []`,
+		} {
+			_, stderr, code := bdTokensRun(t, bd, dir, nil, "", "comments", "add", issue.ID, "--kind", "review", "--author", "advisor", body)
+			if code == 0 || !strings.Contains(stderr, want) {
+				t.Errorf("review %s: exit %d, stderr %q", body, code, stderr)
+			}
+		}
+		// A plain comment that starts with the header is the same comment.
+		file := filepath.Join(t.TempDir(), "plain.txt")
+		if err := os.WriteFile(file, []byte("bd-kind: review\nLooks fine to me"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, stderr, code := bdTokensRun(t, bd, dir, nil, "", "comments", "add", issue.ID, "--author", "advisor", "-f", file)
+		if code == 0 || !strings.Contains(stderr, "kind review takes one JSON object") {
+			t.Errorf("header in a plain file: exit %d, stderr %q", code, stderr)
+		}
+		// So is --json-file with text that is not JSON, with its position.
+		_, stderr, code = bdTokensRun(t, bd, dir, nil, "{\n  \"findings\": oops\n}", "comments", "add", issue.ID, "--kind", "review", "--json-file", "-")
+		if code == 0 || !strings.Contains(stderr, "is not valid JSON: invalid character 'o' looking for beginning of value") || !strings.Contains(stderr, "line 2") {
+			t.Errorf("--json-file: exit %d, stderr %q", code, stderr)
+		}
+		if after := bdRunOK(t, bd, dir, "comments", issue.ID, "--json"); after != before {
+			t.Errorf("a refused record changed the comments:\nbefore %s\nafter  %s", before, after)
+		}
+	})
+
+	t.Run("review.register-check none stores prose and ignores it", func(t *testing.T) {
+		none := []string{"BD_REVIEW_REGISTER_CHECK=none"}
+		for _, kind := range []string{"review", "code-review", "triage"} {
+			if _, stderr, code := bdTokensRun(t, bd, dir, none, "", "comments", "add", issue.ID, "--kind", kind, "--author", "advisor", "Looks fine to me, R1-1 fix."); code != 0 {
+				t.Fatalf("%s prose with none: exit %d, stderr %q", kind, code, stderr)
+			}
+		}
+		if _, stderr, code := bdTokensRun(t, bd, dir, none, "", "comments", "add", issue.ID, "--kind", "review", "--author", "advisor", `["R1-1"]`); code != 0 {
+			t.Fatalf("JSON array with none: exit %d, stderr %q", code, stderr)
+		}
 		rep := report(issue.ID)
 		if rep.UnstructuredReviews != 3 || len(rep.Findings) != 0 {
 			t.Errorf("unstructured %d, findings %+v", rep.UnstructuredReviews, rep.Findings)
+		}
+	})
+
+	t.Run("review.register-check warn stores and warns", func(t *testing.T) {
+		warn := []string{"BD_REVIEW_REGISTER_CHECK=warn"}
+		_, stderr, code := bdTokensRun(t, bd, dir, warn, "", "comments", "add", issue.ID, "--kind", "triage", "--author", "lead", "R1-1 fix")
+		if code != 0 || !strings.Contains(stderr, "warning: kind triage takes one JSON object") || !strings.Contains(stderr, "stored anyway: review.register-check is warn") {
+			t.Errorf("exit %d, stderr %q", code, stderr)
+		}
+		if _, stderr, code := bdTokensRun(t, bd, dir, warn, "", "comments", "add", issue.ID, "--kind", "review", "--author", "advisor", `{"findings":[{"id":"R1-3","severity":"major","summary":"x"}]}`); code == 0 {
+			t.Errorf("warn must keep refusing a malformed record, stderr %q", stderr)
+		}
+	})
+
+	t.Run("an id that names no raised finding is refused and stores nothing", func(t *testing.T) {
+		before := bdRunOK(t, bd, dir, "comments", issue.ID, "--json")
+		_, stderr, code := bdTokensRun(t, bd, dir, nil, "", "comments", "add", issue.ID, "--kind", "triage", "--author", "lead",
+			`{"decisions":[{"id":"R7-7","decision":"fix"}]}`)
+		if code == 0 || !strings.Contains(stderr, "invalid triage record: decision R7-7 names no finding raised on "+issue.ID+" (no finding is raised on "+issue.ID+" yet)") ||
+			!strings.Contains(stderr, "3 review comments cannot be read as a register record") {
+			t.Errorf("exit %d, stderr %q", code, stderr)
+		}
+		_, stderr, code = bdTokensRun(t, bd, dir, nil, "", "comment", issue.ID, "--kind", "review", "--author", "advisor",
+			`{"confirmed":["R1-1 : le nom passe par _decode_name"]}`)
+		if code == 0 || !strings.Contains(stderr, "invalid review record: confirmed #1") {
+			t.Errorf("evidence in the id: exit %d, stderr %q", code, stderr)
+		}
+		if after := bdRunOK(t, bd, dir, "comments", issue.ID, "--json"); after != before {
+			t.Errorf("a refused record changed the comments:\nbefore %s\nafter  %s", before, after)
 		}
 	})
 

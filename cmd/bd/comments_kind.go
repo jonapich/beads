@@ -73,11 +73,9 @@ func kindedCommentText(cmd *cobra.Command, positional []string) (string, bool, e
 		if err != nil {
 			return "", false, fmt.Errorf("reading --json-file: %w", err)
 		}
-		raw = strings.TrimSpace(raw)
-		if !json.Valid([]byte(raw)) {
-			return "", false, fmt.Errorf("--json-file %s is not valid JSON", jsonFile)
+		if body, err = jsonFileBody(jsonFile, raw); err != nil {
+			return "", false, err
 		}
-		body = raw
 	} else {
 		text, err := requireTextFromSources("comment text", "use positional args, -f, or --json-file",
 			cmdTextSources(cmd, positional))
@@ -87,11 +85,24 @@ func kindedCommentText(cmd *cobra.Command, positional []string) (string, bool, e
 		body = text
 	}
 	// A review, code-review or triage body that is a JSON record is checked
-	// before it is stored; prose and every other kind pass.
+	// before it is stored, so a malformed record fails before any database work.
+	// Prose and the other register checks wait for registerPreflight, which
+	// sees the final text and the bead's comments; every other kind passes.
 	if err := validateReviewRecord(kind, body); err != nil {
 		return "", false, err
 	}
 	return joinCommentKind(kind, body), true, nil
+}
+
+// jsonFileBody checks that the text of --json-file name is JSON and returns it
+// trimmed. The text is parsed as the author wrote it, blank lines included, so
+// the line and column of an error name the author's own line.
+func jsonFileBody(name, raw string) (string, error) {
+	var probe any
+	if err := json.Unmarshal([]byte(raw), &probe); err != nil {
+		return "", fmt.Errorf("--json-file %s is not valid JSON: %s", name, jsonSyntaxWhere(raw, err))
+	}
+	return strings.TrimSpace(raw), nil
 }
 
 func runCommentsKind(ctx context.Context, cmd *cobra.Command, rawID, kind string) error {

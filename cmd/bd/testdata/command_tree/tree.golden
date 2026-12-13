@@ -810,6 +810,9 @@ bd comments
     |
     |   # Show the review register: findings and triage decisions, open / fixed / dropped by round
     |   bd comments bd-123 --findings --json
+    |
+    | Records that cannot enter the register are refused when added (see bd comments
+    | add --help).
   flag --findings type=bool default="false" usage="Show the review register of this issue: the findings of its kind review and code-review records and the kind triage decisions on them, open, fixed or dropped, by round"
   flag --kind type=string default="" usage="List only comments of this kind, as structured records"
   flag --last type=bool default="false" usage="With --kind: return only the most recent one"
@@ -838,6 +841,13 @@ bd comments add
     | An id you name always wins. Pass the text with -f (or --json-file with --kind)
     | to be sure it is never read as an id. With BEADS_FOCUS unset, an omitted id is
     | an error.
+    |
+    | Kinds review, code-review and triage feed the review register (bd comments <id>
+    | --findings). Their body must be one JSON register record; prose, other JSON, an
+    | object without the record's arrays, and a confirmed / still_open / decision id
+    | that names no finding raised on the bead are refused. Config
+    | review.register-check: warn stores them with a warning, none stores them
+    | silently.
     |
     | Examples:
     |   # Add a comment
