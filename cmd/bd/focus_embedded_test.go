@@ -230,7 +230,7 @@ func TestEmbeddedFocusHeartbeat(t *testing.T) {
 	t.Run("an unknown id fails the run", func(t *testing.T) {
 		env := []string{"BEADS_FOCUS=" + held.ID + " fh-doesnotexist"}
 		stdout, stderr, code := bdFocusRun(t, bd, dir, env, "heartbeat", "--actor", "worker")
-		if code == 0 || !strings.Contains(stdout, "fh-doesnotexist") || !strings.Contains(stderr, "BEADS_FOCUS") {
+		if code == 0 || !strings.Contains(stderr, "fh-doesnotexist") || !strings.Contains(stderr, "BEADS_FOCUS") { // the per-id line is on stderr
 			t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 	})

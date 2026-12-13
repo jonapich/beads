@@ -199,15 +199,15 @@ To list comments on an issue, use the plural form: bd comments <id>`,
 				// "resolving %s: %v"'s generic wording (and the "no issue
 				// found matching" text underneath a plain not-found) would be
 				// false here. Say what actually happened instead.
-				return HandleErrorRespectJSON("%s", focusDecorate(fmt.Sprintf("id abbreviations are not accepted on comment writes; use the full id from `bd show %s`", id), id, fromFocus))
+				return focusFail(fmt.Sprintf("id abbreviations are not accepted on comment writes; use the full id from `bd show %s`", id), id, fromFocus)
 			}
-			return HandleErrorRespectJSON("%s", focusDecorate(fmt.Sprintf("resolving %s: %v", id, err), id, fromFocus))
+			return focusFail(fmt.Sprintf("resolving %s: %v", id, err), id, fromFocus)
 		}
 		if result == nil || result.Issue == nil {
 			if result != nil {
 				result.Close()
 			}
-			return HandleErrorRespectJSON("%s", focusDecorate(fmt.Sprintf("issue %s not found", id), id, fromFocus))
+			return focusFail(fmt.Sprintf("issue %s not found", id), id, fromFocus)
 		}
 		defer result.Close()
 

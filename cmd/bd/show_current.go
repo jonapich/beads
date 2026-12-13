@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/issueops"
 )
 
@@ -65,7 +64,7 @@ func resolveFocusPrimary(ctx context.Context, id string) (string, error) {
 		return "", fmt.Errorf("%s names %s: %w", focusEnv, id, err)
 	}
 	if usesProxiedServer() {
-		issue, err := proxiedHeartbeatTarget(ctx, id)
+		issue, err := proxiedFocusTarget(ctx, id)
 		if err != nil {
 			var open *proxiedOpenError
 			if errors.As(err, &open) {
@@ -93,40 +92,6 @@ func resolveFocusPrimary(ctx context.Context, id string) (string, error) {
 	}
 	defer result.Close()
 	return result.ResolvedID, nil
-}
-
-// resolveAndGetIssueExactReadOnly is resolveAndGetIssueForMutationExact's
-// read-intent twin: the same exact match per store and the same routed
-// fallbacks, with routed stores opened read-only, so a display command cannot
-// open a foreign store for writing.
-func resolveAndGetIssueExactReadOnly(ctx context.Context, localStore storage.DoltStorage, id string) (*RoutedResult, error) {
-	result, err := resolveAndGetFromStoreExact(ctx, localStore, id, false)
-	if err == nil {
-		return result, nil
-	}
-	if !isNotFoundErr(err) {
-		return nil, err
-	}
-	var refusal error
-	prefixResult, prefixErr := resolveViaPrefixRoutingWithAccess(ctx, id, false, true)
-	switch {
-	case prefixErr == nil:
-		return prefixResult, nil
-	case isRoutedResolutionRefusal(prefixErr):
-		refusal = prefixErr
-	case isRoutingFailure(prefixErr):
-		return nil, prefixErr
-	}
-	autoResult, autoErr := resolveViaAutoRoutingWithAccess(ctx, localStore, id, false, true)
-	switch {
-	case autoErr == nil:
-		return autoResult, nil
-	case refusal != nil:
-		return nil, refusal
-	case isRoutingFailure(autoErr):
-		return nil, autoErr
-	}
-	return nil, err
 }
 
 func resolveCurrentIssueIDFrom(ctx context.Context, querier issueops.Querier, currentActor func() string, fallback func() string) (string, error) {

@@ -343,15 +343,15 @@ Examples:
 				// found matching" text underneath a plain not-found) would be
 				// false here. Say what actually happened instead, matching
 				// "bd comment"'s truthful message.
-				return HandleErrorRespectJSON("%s", focusDecorate(fmt.Sprintf("id abbreviations are not accepted on comment writes; use the full id from `bd show %s`", issueID), issueID, fromFocus))
+				return focusFail(fmt.Sprintf("id abbreviations are not accepted on comment writes; use the full id from `bd show %s`", issueID), issueID, fromFocus)
 			}
-			return HandleErrorRespectJSON("%s", focusDecorate(fmt.Sprintf("resolving %s: %v", issueID, err), issueID, fromFocus))
+			return focusFail(fmt.Sprintf("resolving %s: %v", issueID, err), issueID, fromFocus)
 		}
 		if result == nil || result.Issue == nil {
 			if result != nil {
 				result.Close()
 			}
-			return HandleErrorRespectJSON("%s", focusDecorate(fmt.Sprintf("issue %s not found", issueID), issueID, fromFocus))
+			return focusFail(fmt.Sprintf("issue %s not found", issueID), issueID, fromFocus)
 		}
 		defer result.Close()
 		issueID = result.ResolvedID

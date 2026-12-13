@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -101,22 +102,65 @@ func TestSplitFocusID(t *testing.T) {
 func TestFocusDecorate(t *testing.T) {
 	t.Run("unset leaves the message alone", func(t *testing.T) {
 		t.Setenv(focusEnv, "")
-		if got := focusDecorate("issue x-1 not found", "x-1", false); got != "issue x-1 not found" {
-			t.Errorf("got %q", got)
+		if got, hint := focusDecorate("issue x-1 not found", "x-1", false); got != "issue x-1 not found" || hint != "" {
+			t.Errorf("got %q, hint %q", got, hint)
 		}
 	})
 	t.Run("an id from focus names the variable", func(t *testing.T) {
 		t.Setenv(focusEnv, "x-1")
-		got := focusDecorate("issue x-1 not found", "x-1", true)
-		if got != "BEADS_FOCUS names x-1: issue x-1 not found" {
-			t.Errorf("got %q", got)
+		got, hint := focusDecorate("issue x-1 not found", "x-1", true)
+		if got != "BEADS_FOCUS names x-1: issue x-1 not found" || hint != "" {
+			t.Errorf("got %q, hint %q", got, hint)
 		}
 	})
-	t.Run("a typed id with focus set gets the hint", func(t *testing.T) {
+	t.Run("a typed id with focus set gets the hint, apart from the message", func(t *testing.T) {
 		t.Setenv(focusEnv, "x-9")
-		got := focusDecorate("issue follow-up not found", "follow-up", false)
-		if !strings.HasPrefix(got, "issue follow-up not found") || !strings.Contains(got, "-f / --json-file") {
-			t.Errorf("got %q", got)
+		got, hint := focusDecorate("issue follow-up not found", "follow-up", false)
+		if got != "issue follow-up not found" || !strings.Contains(hint, "-f / --json-file") || strings.HasPrefix(hint, "\nHint:") {
+			t.Errorf("got %q, hint %q", got, hint)
+		}
+	})
+}
+
+// TestFocusFailKeepsTheHintApartUnderJSON pins that the id-vs-text hint is the
+// error's hint, not part of its message: --json gets a clean error string and a
+// separate hint field, and text mode still prints Error: then Hint: on stderr.
+func TestFocusFailKeepsTheHintApartUnderJSON(t *testing.T) {
+	oldJSON := jsonOutput
+	t.Cleanup(func() { jsonOutput = oldJSON })
+	t.Setenv(focusEnv, "x-9")
+
+	t.Run("json", func(t *testing.T) {
+		jsonOutput = true
+		var err error
+		stdout, _ := captureStdio(t, func() { err = focusFail("issue follow-up not found", "follow-up", false) })
+		if err == nil {
+			t.Fatal("focusFail returned nil")
+		}
+		var got map[string]any
+		if jerr := json.Unmarshal([]byte(stdout), &got); jerr != nil {
+			t.Fatalf("stdout is not JSON: %v\n%s", jerr, stdout)
+		}
+		if data, ok := got["data"].(map[string]any); ok { // the JSON envelope, when enabled
+			got = data
+		}
+		if got["error"] != "issue follow-up not found" {
+			t.Errorf("error = %q, want the bare message", got["error"])
+		}
+		if hint, _ := got["hint"].(string); !strings.Contains(hint, "-f / --json-file") {
+			t.Errorf("hint = %q", got["hint"])
+		}
+	})
+
+	t.Run("text", func(t *testing.T) {
+		jsonOutput = false
+		var err error
+		_, stderr := captureStdio(t, func() { err = focusFail("issue follow-up not found", "follow-up", false) })
+		if err == nil {
+			t.Fatal("focusFail returned nil")
+		}
+		if !strings.HasPrefix(stderr, "Error: issue follow-up not found\nHint: BEADS_FOCUS is set") {
+			t.Errorf("stderr = %q", stderr)
 		}
 	})
 }

@@ -47,7 +47,7 @@ func (e *proxiedOpenError) Unwrap() error { return e.err }
 // command has always printed, wrapping the cause, so runHeartbeatProxied only
 // prints them and the focus loop can still classify them with errors.Is.
 func heartbeatProxiedOne(ctx context.Context, id string) (*types.Issue, error) {
-	issue, err := proxiedHeartbeatTarget(ctx, id)
+	issue, err := proxiedFocusTarget(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -65,11 +65,11 @@ func heartbeatProxiedOne(ctx context.Context, id string) (*types.Issue, error) {
 	return issue, nil
 }
 
-// proxiedHeartbeatTarget reads the row a proxied heartbeat names, on either
-// plane (a wisp resolves here and the role refuses it as ephemeral), for its
-// canonical id and the title the feedback line prints. The id is matched
-// exactly.
-func proxiedHeartbeatTarget(ctx context.Context, id string) (*types.Issue, error) {
+// proxiedFocusTarget reads the row a proxied heartbeat or a $BEADS_FOCUS
+// primary names, on either plane (a wisp resolves here and the heartbeat role
+// refuses it as ephemeral), for its canonical id and the title the feedback
+// line prints. The id is matched exactly.
+func proxiedFocusTarget(ctx context.Context, id string) (*types.Issue, error) {
 	uw, err := proxiedOpenReadUOW(ctx)
 	if err != nil {
 		return nil, &proxiedOpenError{err: err}

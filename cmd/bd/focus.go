@@ -26,10 +26,10 @@ import (
 // so a stale or mistyped id fails instead of landing on a neighbouring bead.
 const focusEnv = "BEADS_FOCUS"
 
-// focusHint is appended to a resolution failure when focus is set but the id
+// focusHint is the hint on a resolution failure when focus is set but the id
 // was typed, because a one-word hyphenated comment ("follow-up") is
 // indistinguishable from an id by its shape.
-const focusHint = "\nHint: " + focusEnv + " is set, so a first argument shaped like an issue id is taken as one; to comment on $" + focusEnv + ", pass the text with -f / --json-file, or name the id"
+const focusHint = focusEnv + " is set, so a first argument shaped like an issue id is taken as one; to comment on $" + focusEnv + ", pass the text with -f / --json-file, or name the id"
 
 // focusIDs returns $BEADS_FOCUS's ids in order without repeats; nil when it is
 // unset or blank. A token that is not id-shaped is an error naming the variable.
@@ -82,15 +82,26 @@ func splitFocusID(args []string) (id string, rest []string, fromFocus bool, err 
 }
 
 // focusDecorate adds the focus context to a direct-route resolution failure:
-// the variable is named when the id came from it, and the hint is added when
+// the variable is named when the id came from it, and a hint is returned when
 // focus is set but the id was typed. With focus unset msg is returned
-// unchanged, so those errors stay byte-identical.
-func focusDecorate(msg, id string, fromFocus bool) string {
+// unchanged and the hint is empty, so those errors stay byte-identical.
+func focusDecorate(msg, id string, fromFocus bool) (decorated, hint string) {
 	if fromFocus {
-		return fmt.Sprintf("%s names %s: %s", focusEnv, id, msg)
+		return fmt.Sprintf("%s names %s: %s", focusEnv, id, msg), ""
 	}
 	if ids, _ := focusIDs(); len(ids) > 0 {
-		return msg + focusHint
+		return msg, focusHint
 	}
-	return msg
+	return msg, ""
+}
+
+// focusFail reports a direct-route resolution failure with focusDecorate's
+// context. The hint travels as the hint, not inside the message, so under
+// --json the error string stays clean and the hint is its own field.
+func focusFail(msg, id string, fromFocus bool) error {
+	decorated, hint := focusDecorate(msg, id, fromFocus)
+	if hint == "" {
+		return HandleErrorRespectJSON("%s", decorated)
+	}
+	return HandleErrorWithHintRespectJSON(decorated, hint)
 }

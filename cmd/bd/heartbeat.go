@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -228,7 +229,7 @@ func runHeartbeatFocus(ctx context.Context) error {
 			failed++
 			entries = append(entries, heartbeatFocusEntry{ID: id, Status: "error", Error: err.Error()})
 			if !jsonOutput {
-				fmt.Printf("%s %s: %s\n", ui.RenderFail("✗"), id, err)
+				fmt.Fprintf(os.Stderr, "%s %s: %s\n", ui.RenderFail("✗"), id, err)
 			}
 		}
 	}

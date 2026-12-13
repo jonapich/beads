@@ -240,6 +240,22 @@ func resolveAndGetFromStoreExact(ctx context.Context, s storage.DoltStorage, id 
 // happened to start with "list"). A routing failure is returned as itself, as
 // resolveAndGetIssueForMutation returns it.
 func resolveAndGetIssueForMutationExact(ctx context.Context, localStore storage.DoltStorage, id string) (*RoutedResult, error) {
+	return resolveAndGetIssueExact(ctx, localStore, id, true)
+}
+
+// resolveAndGetIssueExactReadOnly is resolveAndGetIssueForMutationExact's
+// read-intent twin: the same exact match per store and the same routed
+// fallbacks, with routed stores opened read-only, so a display command cannot
+// open a foreign store for writing.
+func resolveAndGetIssueExactReadOnly(ctx context.Context, localStore storage.DoltStorage, id string) (*RoutedResult, error) {
+	return resolveAndGetIssueExact(ctx, localStore, id, false)
+}
+
+// resolveAndGetIssueExact is the body both exact resolvers share. writable is
+// the caller's intent: it decides only whether the routed tiers open their
+// target writable, so the two entry points cannot drift apart in how they
+// match, which errors they keep, or in what order the tiers run.
+func resolveAndGetIssueExact(ctx context.Context, localStore storage.DoltStorage, id string, writable bool) (*RoutedResult, error) {
 	result, err := resolveAndGetFromStoreExact(ctx, localStore, id, false)
 	if err == nil {
 		return result, nil
@@ -258,7 +274,7 @@ func resolveAndGetIssueForMutationExact(ctx context.Context, localStore storage.
 	// The refusal is checked before isRoutingFailure, which it would also
 	// satisfy, so the auto tier still gets its chance at an exact match.
 	var refusal error
-	prefixResult, prefixErr := resolveViaPrefixRoutingWithAccess(ctx, id, true, true)
+	prefixResult, prefixErr := resolveViaPrefixRoutingWithAccess(ctx, id, writable, true)
 	switch {
 	case prefixErr == nil:
 		return prefixResult, nil
@@ -268,10 +284,10 @@ func resolveAndGetIssueForMutationExact(ctx context.Context, localStore storage.
 		return nil, prefixErr
 	}
 
-	// Write intent, as in resolveAndGetIssueForMutation: the auto-route opens
-	// writable so the write commits where the issue lives. The auto tier's own
-	// refusal is a routing failure here, and is returned as one.
-	autoResult, autoErr := resolveViaAutoRoutingWithAccess(ctx, localStore, id, true, true)
+	// With write intent, as in resolveAndGetIssueForMutation, the auto-route
+	// opens writable so the write commits where the issue lives. The auto
+	// tier's own refusal is a routing failure here, and is returned as one.
+	autoResult, autoErr := resolveViaAutoRoutingWithAccess(ctx, localStore, id, writable, true)
 	switch {
 	case autoErr == nil:
 		return autoResult, nil
