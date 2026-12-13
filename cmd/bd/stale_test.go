@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/steveyegge/beads/internal/types"
 )
@@ -272,6 +273,9 @@ func TestStaleCommandInit(t *testing.T) {
 	if flags.Lookup("days") == nil {
 		t.Error("staleCmd should have --days flag")
 	}
+	if flags.Lookup("idle") == nil {
+		t.Error("staleCmd should have --idle flag")
+	}
 	if flags.Lookup("status") == nil {
 		t.Error("staleCmd should have --status flag")
 	}
@@ -281,5 +285,142 @@ func TestStaleCommandInit(t *testing.T) {
 	// --json is inherited from rootCmd as a persistent flag
 	if staleCmd.InheritedFlags().Lookup("json") == nil {
 		t.Error("staleCmd should inherit --json flag from rootCmd")
+	}
+}
+
+// TestStaleIdle covers the --idle selection: activity is the newest of the
+// last update, the lease heartbeat and a comment, the order is by that
+// activity, and --days stays blind to comments.
+func TestStaleIdle(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	testDB := filepath.Join(tmpDir, ".beads", "beads.db")
+	s := newTestStore(t, testDB)
+	ctx := context.Background()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	mk := func(id string, status types.Status, updated time.Time, metadata string) {
+		t.Helper()
+		issue := &types.Issue{
+			ID: id, Title: id, Status: status, Priority: 2, IssueType: types.TypeTask,
+			CreatedAt: updated, UpdatedAt: updated,
+		}
+		if metadata != "" {
+			issue.Metadata = []byte(metadata)
+		}
+		if err := s.CreateIssue(ctx, issue, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	comment := func(id string, at time.Time) {
+		t.Helper()
+		if _, err := s.ImportIssueComment(ctx, id, "a", "note", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	heartbeat := func(id string, at time.Time) {
+		t.Helper()
+		if _, err := s.UnderlyingDB().ExecContext(ctx, `
+			INSERT INTO leases (issue_id, holder, granted_at, lease_expires_at, heartbeat_at, granted_node)
+			VALUES (?, 'h', ?, ?, ?, '')`, id, at.Add(-time.Hour), now.Add(time.Hour), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mk("test-quiet", types.StatusInProgress, now.Add(-4*time.Hour), `{"stage":"code","claim.session":"sess-1"}`)
+	mk("test-comment-live", types.StatusInProgress, now.Add(-5*time.Hour), "")
+	comment("test-comment-live", now.Add(-10*time.Minute))
+	mk("test-comment-old", types.StatusInProgress, now.Add(-5*time.Hour), "")
+	comment("test-comment-old", now.Add(-2*time.Hour))
+	mk("test-hb-live", types.StatusInProgress, now.Add(-5*time.Hour), "")
+	heartbeat("test-hb-live", now.Add(-5*time.Minute))
+	mk("test-hb-old", types.StatusInProgress, now.Add(-6*time.Hour), "")
+	heartbeat("test-hb-old", now.Add(-3*time.Hour))
+	mk("test-open-quiet", types.StatusOpen, now.Add(-4*time.Hour), "")
+	mk("test-days-comment", types.StatusInProgress, now.AddDate(0, 0, -40), "")
+	comment("test-days-comment", now.Add(-10*time.Minute))
+
+	ids := func(issues []*types.Issue) []string {
+		var out []string
+		for _, is := range issues {
+			out = append(out, is.ID)
+		}
+		return out
+	}
+
+	t.Run("CommentsAndHeartbeatsCountAsActivity", func(t *testing.T) {
+		got, err := s.GetStaleIssues(ctx, types.StaleFilter{Idle: time.Hour, Status: "in_progress", Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A comment or a heartbeat inside the window hides the issue; the rest
+		// come stalest-activity first (4h, 3h, 2h), not by updated_at.
+		want := []string{"test-quiet", "test-hb-old", "test-comment-old"}
+		if g := ids(got); len(g) != len(want) || g[0] != want[0] || g[1] != want[1] || g[2] != want[2] {
+			t.Fatalf("Idle=1h in_progress = %v, want %v", g, want)
+		}
+
+		rows := buildStaleIdleRows(got, map[string][]*types.Comment{
+			"test-comment-old": {{IssueID: "test-comment-old", CreatedAt: now.Add(-2 * time.Hour)}},
+		}, now)
+		byID := map[string]staleIdleRow{}
+		for _, r := range rows {
+			byID[r.ID] = r
+		}
+		if r := byID["test-quiet"]; r.Stage != "code" || r.ClaimSession != "sess-1" || r.Idle != "4h" {
+			t.Errorf("test-quiet row = stage %q session %q idle %ds", r.Stage, r.ClaimSession, r.IdleSeconds)
+		}
+		if r := byID["test-hb-old"]; r.IdleSeconds < int64(3*time.Hour/time.Second)-1 || r.IdleSeconds > int64(3*time.Hour/time.Second)+1 {
+			t.Errorf("test-hb-old idle = %ds, want about 3h (the heartbeat)", r.IdleSeconds)
+		}
+		if r := byID["test-comment-old"]; r.Idle != "2h" {
+			t.Errorf("test-comment-old idle = %q, want 2h (the comment)", r.Idle)
+		}
+	})
+
+	t.Run("IdleAcrossStatuses", func(t *testing.T) {
+		// The store takes the status as given; bd stale defaults it to in_progress.
+		got, err := s.GetStaleIssues(ctx, types.StaleFilter{Idle: time.Hour, Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, is := range got {
+			if is.ID == "test-open-quiet" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("empty status should include the quiet open issue, got %v", ids(got))
+		}
+	})
+
+	t.Run("DaysIgnoresComments", func(t *testing.T) {
+		got, err := s.GetStaleIssues(ctx, types.StaleFilter{Days: 30, Status: "in_progress", Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g := ids(got); len(g) != 1 || g[0] != "test-days-comment" {
+			t.Errorf("Days=30 in_progress = %v, want [test-days-comment] (a recent comment does not hide it)", g)
+		}
+	})
+}
+
+func TestFormatIdleDuration(t *testing.T) {
+	for _, tc := range []struct {
+		d    time.Duration
+		want string
+	}{
+		{0, "0m"},
+		{30 * time.Second, "0m"},
+		{45 * time.Minute, "45m"},
+		{time.Hour, "1h"},
+		{3*time.Hour + 4*time.Minute, "3h 4m"},
+		{24 * time.Hour, "1d"},
+		{50*time.Hour + 20*time.Minute, "2d 2h"},
+	} {
+		if got := formatIdleDuration(tc.d); got != tc.want {
+			t.Errorf("formatIdleDuration(%v) = %q, want %q", tc.d, got, tc.want)
+		}
 	}
 }

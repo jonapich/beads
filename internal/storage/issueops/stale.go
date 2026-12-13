@@ -15,6 +15,10 @@ import (
 // filter.Status is empty, open and in_progress issues are returned.
 // Results are ordered by updated_at ascending (stalest first).
 //
+// When filter.Idle > 0 it replaces Days: an issue qualifies when its newest
+// activity (updated_at, lease heartbeat or comment) is older than Idle, and
+// results are ordered by that last activity ascending, then id.
+//
 // Label predicates are applied in SQL rather than to the hydrated results
 // because filter.Limit is a LIMIT on this query: post-filtering would return
 // fewer than the requested number of stale issues whenever the cut-off page
@@ -23,6 +27,9 @@ import (
 // nolint:gosec // G201: statusClause and labelClause contain only literal SQL or ? placeholders
 func GetStaleIssuesInTx(ctx context.Context, tx DBTX, filter types.StaleFilter) ([]*types.Issue, error) {
 	cutoff := time.Now().UTC().AddDate(0, 0, -filter.Days)
+	if filter.Idle > 0 {
+		cutoff = time.Now().UTC().Add(-filter.Idle)
+	}
 
 	statusClause := "status IN ('open', 'in_progress')"
 	if filter.Status != "" {
@@ -38,6 +45,23 @@ func GetStaleIssuesInTx(ctx context.Context, tx DBTX, filter types.StaleFilter) 
 	// Heartbeats live in the ephemeral leases table and no longer stamp
 	// issues.updated_at (bd-lrgn1), so an actively-worked claim can carry an
 	// old updated_at: an issue with a heartbeat since the cutoff is not stale.
+	//
+	// Under filter.Idle a comment is activity too (adding one never touches
+	// updated_at), so a second NOT EXISTS hides issues commented on since the
+	// cutoff, and the order is by last activity instead of updated_at. The
+	// Days query is left exactly as it was.
+	commentClause := ""
+	orderBy := "updated_at ASC"
+	if filter.Idle > 0 {
+		commentClause = `
+		  AND NOT EXISTS (
+			SELECT 1 FROM comments WHERE comments.issue_id = issues.id AND comments.created_at >= ?
+		  )`
+		orderBy = `GREATEST(updated_at,
+			COALESCE((SELECT MAX(l.heartbeat_at) FROM leases l WHERE l.issue_id = issues.id), updated_at),
+			COALESCE((SELECT MAX(c.created_at) FROM comments c WHERE c.issue_id = issues.id), updated_at)) ASC,
+			id ASC`
+	}
 	query := fmt.Sprintf(`
 		SELECT id FROM issues
 		WHERE updated_at < ?
@@ -45,14 +69,17 @@ func GetStaleIssuesInTx(ctx context.Context, tx DBTX, filter types.StaleFilter) 
 		  AND (ephemeral = 0 OR ephemeral IS NULL)
 		  AND NOT EXISTS (
 			SELECT 1 FROM leases WHERE leases.issue_id = issues.id AND leases.heartbeat_at >= ?
-		  )%s
-		ORDER BY updated_at ASC
-	`, statusClause, labelClause)
+		  )%s%s
+		ORDER BY %s
+	`, statusClause, commentClause, labelClause, orderBy)
 	args := []interface{}{cutoff}
 	if filter.Status != "" {
 		args = append(args, filter.Status)
 	}
 	args = append(args, cutoff) // NOT EXISTS heartbeat cutoff, after any status arg
+	if filter.Idle > 0 {
+		args = append(args, cutoff) // NOT EXISTS comment cutoff, before the label args
+	}
 	// Label placeholders sit after the NOT EXISTS in the query text, so their
 	// args go last.
 	args = append(args, labelArgs...)

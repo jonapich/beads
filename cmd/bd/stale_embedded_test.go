@@ -469,3 +469,130 @@ func TestEmbeddedStaleLabelFilters(t *testing.T) {
 		}
 	})
 }
+
+// ageIssuesHours sets updated_at to the given number of hours ago (UTC) via raw SQL.
+func ageIssuesHours(t *testing.T, beadsDir, database string, hours int, issueIDs []string) {
+	t.Helper()
+	ctx := t.Context()
+	db, cleanup, err := embeddeddolt.OpenSQL(ctx, beadsDir+"/embeddeddolt", database, "main")
+	if err != nil {
+		t.Fatalf("OpenSQL: %v", err)
+	}
+	defer cleanup()
+	for _, id := range issueIDs {
+		if _, err := db.ExecContext(ctx,
+			"UPDATE issues SET updated_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL ? HOUR) WHERE id = ?", hours, id); err != nil {
+			t.Fatalf("update updated_at for %s: %v", id, err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, "CALL DOLT_ADD('-A')"); err != nil {
+		t.Fatalf("dolt add: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, "CALL DOLT_COMMIT('-m', 'age issues for testing')"); err != nil {
+		t.Fatalf("dolt commit: %v", err)
+	}
+}
+
+// TestEmbeddedStaleIdle covers bd stale --idle: in-progress by default, a
+// comment counts as activity, --json rows carry the idle fields, and the flag
+// excludes --days.
+func TestEmbeddedStaleIdle(t *testing.T) {
+	if os.Getenv("BEADS_TEST_EMBEDDED_DOLT") != "1" {
+		t.Skip("set BEADS_TEST_EMBEDDED_DOLT=1 to run embedded dolt integration tests")
+	}
+	t.Parallel()
+
+	bd := buildEmbeddedBD(t)
+	dir, beadsDir, _ := bdInit(t, bd, "--prefix", "si")
+
+	quiet := bdCreate(t, bd, dir, "Quiet claim", "--type", "task", "--assignee", "alice")
+	bdUpdate(t, bd, dir, quiet.ID, "--status", "in_progress", "--stage", "code")
+	commented := bdCreate(t, bd, dir, "Commented claim", "--type", "task")
+	bdUpdate(t, bd, dir, commented.ID, "--status", "in_progress")
+	open := bdCreate(t, bd, dir, "Quiet open", "--type", "task")
+
+	ageIssuesHours(t, beadsDir, "si", 3, []string{quiet.ID, commented.ID, open.ID})
+	// Adding a comment does not touch updated_at, so only --idle can see it.
+	if out, err := bdRunWithFlockRetry(t, bd, dir, "comments", "add", commented.ID, "still on it"); err != nil {
+		t.Fatalf("comments add: %v\n%s", err, out)
+	}
+
+	t.Run("defaults_to_in_progress_and_comment_hides", func(t *testing.T) {
+		ids := idSet(bdStaleJSON(t, bd, dir, "--idle", "1h"))
+		if !ids[quiet.ID] {
+			t.Errorf("expected quiet claim %s, got %v", quiet.ID, ids)
+		}
+		if ids[commented.ID] {
+			t.Errorf("a comment inside the window should hide %s: %v", commented.ID, ids)
+		}
+		if ids[open.ID] {
+			t.Errorf("--idle defaults to in_progress; open issue %s leaked: %v", open.ID, ids)
+		}
+	})
+
+	t.Run("status_flag_widens", func(t *testing.T) {
+		ids := idSet(bdStaleJSON(t, bd, dir, "--idle", "1h", "--status", "open"))
+		if !ids[open.ID] || ids[quiet.ID] {
+			t.Errorf("--status open should list only the open issue, got %v", ids)
+		}
+	})
+
+	t.Run("json_row_fields", func(t *testing.T) {
+		var row map[string]interface{}
+		for _, e := range bdStaleJSON(t, bd, dir, "--idle", "1h") {
+			if e["id"] == quiet.ID {
+				row = e
+			}
+		}
+		if row == nil {
+			t.Fatalf("quiet claim missing from --idle output")
+		}
+		if row["stage"] != "code" || row["assignee"] != "alice" {
+			t.Errorf("stage/assignee = %v/%v, want code/alice", row["stage"], row["assignee"])
+		}
+		secs, _ := row["idle_seconds"].(float64)
+		if secs < 3*3600-60 || secs > 3*3600+600 {
+			t.Errorf("idle_seconds = %v, want about 10800", row["idle_seconds"])
+		}
+		for _, key := range []string{"last_activity", "idle"} {
+			if s, _ := row[key].(string); s == "" {
+				t.Errorf("missing %q in --idle row: %v", key, row)
+			}
+		}
+	})
+
+	t.Run("days_rows_unchanged", func(t *testing.T) {
+		for _, e := range bdStaleJSON(t, bd, dir, "--days", "1") {
+			if _, ok := e["idle_seconds"]; ok {
+				t.Errorf("--days rows must not carry idle fields: %v", e)
+			}
+		}
+	})
+
+	t.Run("text_output", func(t *testing.T) {
+		out := bdStale(t, bd, dir, "--idle", "1h")
+		for _, want := range []string{"Idle issues", "Stage: code", "Idle: 3h", "Assignee: alice"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("expected %q in output:\n%s", want, out)
+			}
+		}
+	})
+
+	t.Run("nothing_idle_that_long", func(t *testing.T) {
+		out := bdStale(t, bd, dir, "--idle", "48h")
+		if !strings.Contains(out, "No idle issues") {
+			t.Errorf("expected 'No idle issues': %s", out)
+		}
+	})
+
+	t.Run("errors", func(t *testing.T) {
+		if out := bdStaleFail(t, bd, dir, "--idle", "1h", "--days", "5"); !strings.Contains(out, "alternatives") {
+			t.Errorf("expected 'alternatives' error: %s", out)
+		}
+		for _, bad := range []string{"soon", "0s", "-5m"} {
+			if out := bdStaleFail(t, bd, dir, "--idle="+bad); !strings.Contains(out, "invalid --idle") {
+				t.Errorf("--idle=%s: expected 'invalid --idle' error: %s", bad, out)
+			}
+		}
+	})
+}

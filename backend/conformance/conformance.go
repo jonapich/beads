@@ -1014,6 +1014,40 @@ func testStaleIssues(t *testing.T, f Factory) {
 	if len(none) != 0 {
 		t.Fatalf("GetStaleIssues(Days=36500) = %v, want none", orderedIDs(none))
 	}
+
+	// Idle replaces Days: activity is the newest of updated_at and a comment.
+	// idle-a was updated 5h ago but commented on 2h ago (idle 2h), idle-b was
+	// updated 4h ago (idle 4h), idle-c was commented on 5m ago (not idle). The
+	// order is by last activity, so idle-b precedes idle-a even though idle-a's
+	// updated_at is older, and the 2021 issue (stalest of all) leads.
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, spec := range []struct {
+		id      string
+		updated time.Time
+	}{
+		{"sl-idle-a", now.Add(-5 * time.Hour)},
+		{"sl-idle-b", now.Add(-4 * time.Hour)},
+		{"sl-idle-c", now.Add(-5 * time.Hour)},
+	} {
+		must(t, s.CreateIssue(c, withDefaults(&types.Issue{ID: spec.id, Title: spec.id, Status: types.StatusInProgress, CreatedAt: spec.updated, UpdatedAt: spec.updated}), "actor"))
+	}
+	if _, err := s.ImportIssueComment(c, "sl-idle-a", "a", "progress", now.Add(-2*time.Hour)); err != nil {
+		t.Fatalf("ImportIssueComment: %v", err)
+	}
+	if _, err := s.ImportIssueComment(c, "sl-idle-c", "a", "just now", now.Add(-5*time.Minute)); err != nil {
+		t.Fatalf("ImportIssueComment: %v", err)
+	}
+	idle, err := s.GetStaleIssues(c, types.StaleFilter{Idle: time.Hour, Status: "in_progress"})
+	must(t, err)
+	if seq := orderedIDs(idle); !slices.Equal(seq, []string{"sl-old2", "sl-idle-b", "sl-idle-a"}) {
+		t.Fatalf("GetStaleIssues(Idle=1h, in_progress) = %v, want [sl-old2 sl-idle-b sl-idle-a]", seq)
+	}
+	// Days still ignores comments: the recently commented issue is not 30 days old.
+	idleOnDays, err := s.GetStaleIssues(c, types.StaleFilter{Days: 30, Status: "in_progress"})
+	must(t, err)
+	if seq := orderedIDs(idleOnDays); !slices.Equal(seq, []string{"sl-old2"}) {
+		t.Fatalf("GetStaleIssues(Days=30, in_progress) = %v, want [sl-old2]", seq)
+	}
 }
 
 // --- Iterators ---

@@ -271,3 +271,18 @@ session is known (`--session` or `CLAUDE_SESSION_ID`), the claim also records
 bd list --stale-claims 30m     # lease expired over 30m ago, or no lease and quiet for 30m
 bd reclaim --older-than 30m    # hand those back to the ready queue
 ```
+
+A claim can also go quiet while its lease is still alive, for example a lead that
+ended its turn waiting for a notification that never came. `bd stale --idle`
+lists in-progress issues with no activity for a given time, counting the last
+update, the lease heartbeat and the last comment, stalest first:
+
+```bash
+bd stale --idle 45m            # in-progress issues silent for 45 minutes
+bd stale --idle 3h --json      # rows add stage, claim_session, last_activity, idle, idle_seconds
+```
+
+`--idle` takes a Go duration and is an alternative to `--days` (giving both is an
+error). It defaults to `--status in_progress`. `bd stale --days` is unchanged and
+still ignores comments. What to do about a stalled claim is up to the caller:
+`bd` only reports it.

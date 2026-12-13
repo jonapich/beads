@@ -2568,6 +2568,11 @@ type StaleFilter struct {
 	Status string // Filter by status (open|in_progress|blocked), empty = all non-closed
 	Limit  int    // Maximum issues to return
 
+	// Idle, when > 0, replaces Days: issues with no activity for this long,
+	// where activity is the newest of updated_at, the lease heartbeat and a
+	// comment, ordered by that last activity (stalest first).
+	Idle time.Duration
+
 	Labels        []string // AND semantics: issue must have ALL these labels
 	LabelsAny     []string // OR semantics: issue must have AT LEAST ONE of these labels
 	ExcludeLabels []string // Exclusion: issue must NOT have ANY of these labels

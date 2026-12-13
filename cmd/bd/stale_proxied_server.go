@@ -18,5 +18,12 @@ func runStaleProxiedServer(ctx context.Context, filter types.StaleFilter) error 
 		return HandleErrorRespectJSON("%v", err)
 	}
 
+	if filter.Idle > 0 {
+		comments, err := uw.CommentUseCase().GetCommentsForIssues(ctx, staleIssueIDs(issues))
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+		return renderStaleIdle(issues, comments, filter.Idle)
+	}
 	return renderStale(issues, filter.Days)
 }
