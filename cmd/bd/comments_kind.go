@@ -6,6 +6,7 @@ package main
 //	bd comments add <id> --kind handoff --json-file -          (stdin)
 //	bd comments <id> --kind handoff [--last] [--json]
 //	bd comments <id> --tokens [--json]          (see comments_tokens.go)
+//	bd comments <id> --findings [--json]        (see comments_findings.go)
 //
 // The comments table has no kind column, so the kind is a header line at the
 // start of the stored text ("bd-kind: handoff"), followed by the body. See
@@ -45,6 +46,7 @@ func registerCommentKindFlags() {
 	commentsCmd.Flags().String("kind", "", "List only comments of this kind, as structured records")
 	commentsCmd.Flags().Bool("last", false, "With --kind: return only the most recent one")
 	commentsCmd.Flags().Bool("tokens", false, "Sum the kind tokens comments of this issue and its descendants (newest record per agent_id), by agent_type")
+	commentsCmd.Flags().Bool("findings", false, "Show the review register of this issue: the findings of its kind review and code-review records and the kind triage decisions on them, open, fixed or dropped, by round")
 }
 
 // kindedCommentText builds the stored text for `bd comments add --kind`. It
@@ -59,8 +61,8 @@ func kindedCommentText(cmd *cobra.Command, positional []string) (string, bool, e
 		return "", false, nil
 	}
 	kind = strings.TrimSpace(kind)
-	if !agentNameRe.MatchString(kind) {
-		return "", false, fmt.Errorf("invalid --kind %q: must match %s", kind, agentNameRe.String())
+	if !commentKindRe.MatchString(kind) {
+		return "", false, fmt.Errorf("invalid --kind %q: must match %s", kind, commentKindRe.String())
 	}
 	var body string
 	if jsonFile != "" {
@@ -84,13 +86,18 @@ func kindedCommentText(cmd *cobra.Command, positional []string) (string, bool, e
 		}
 		body = text
 	}
+	// A review, code-review or triage body that is a JSON record is checked
+	// before it is stored; prose and every other kind pass.
+	if err := validateReviewRecord(kind, body); err != nil {
+		return "", false, err
+	}
 	return joinCommentKind(kind, body), true, nil
 }
 
 func runCommentsKind(ctx context.Context, cmd *cobra.Command, rawID, kind string) error {
 	kind = strings.TrimSpace(kind)
-	if !agentNameRe.MatchString(kind) {
-		return HandleErrorRespectJSON("invalid --kind %q: must match %s", kind, agentNameRe.String())
+	if !commentKindRe.MatchString(kind) {
+		return HandleErrorRespectJSON("invalid --kind %q: must match %s", kind, commentKindRe.String())
 	}
 	last, _ := cmd.Flags().GetBool("last")
 	id, err := resolveLabelTarget(ctx, rawID)

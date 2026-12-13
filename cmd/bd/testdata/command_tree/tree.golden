@@ -807,6 +807,10 @@ bd comments
     |
     |   # Sum the agent token cost recorded on an issue and its descendants, by agent type
     |   bd comments bd-123 --tokens --json
+    |
+    |   # Show the review register: findings and triage decisions, open / fixed / dropped by round
+    |   bd comments bd-123 --findings --json
+  flag --findings type=bool default="false" usage="Show the review register of this issue: the findings of its kind review and code-review records and the kind triage decisions on them, open, fixed or dropped, by round"
   flag --kind type=string default="" usage="List only comments of this kind, as structured records"
   flag --last type=bool default="false" usage="With --kind: return only the most recent one"
   flag --local-time type=bool default="false" usage="Show timestamps in local time instead of UTC"

@@ -78,7 +78,10 @@ Examples:
   bd comments add bd-123 -f notes.txt
 
   # Sum the agent token cost recorded on an issue and its descendants, by agent type
-  bd comments bd-123 --tokens --json`,
+  bd comments bd-123 --tokens --json
+
+  # Show the review register: findings and triage decisions, open / fixed / dropped by round
+  bd comments bd-123 --findings --json`,
 	Args:          validateCommentsArgs,
 	SilenceUsage:  true,
 	SilenceErrors: true,
@@ -90,13 +93,26 @@ Examples:
 			}
 		}()
 
-		// Token cost (and kinded listing below) read through issueops.Reader on both routes.
-		if tokens, _ := cmd.Flags().GetBool("tokens"); tokens {
+		// Token cost, the review register and the kinded listing below read
+		// through issueops.Reader on both routes.
+		tokens, _ := cmd.Flags().GetBool("tokens")
+		findings, _ := cmd.Flags().GetBool("findings")
+		if tokens && findings {
+			return HandleErrorRespectJSON("--tokens cannot be combined with --findings")
+		}
+		if tokens {
 			last, _ := cmd.Flags().GetBool("last")
 			if kind, _ := cmd.Flags().GetString("kind"); kind != "" || last {
 				return HandleErrorRespectJSON("--tokens cannot be combined with --kind or --last")
 			}
 			return runCommentsTokens(rootCtx, args[0])
+		}
+		if findings {
+			last, _ := cmd.Flags().GetBool("last")
+			if kind, _ := cmd.Flags().GetString("kind"); kind != "" || last {
+				return HandleErrorRespectJSON("--findings cannot be combined with --kind or --last")
+			}
+			return runCommentsFindings(rootCtx, args[0])
 		}
 		if kind, _ := cmd.Flags().GetString("kind"); kind != "" {
 			return runCommentsKind(rootCtx, cmd, args[0], kind)

@@ -25,6 +25,9 @@ Examples:
   # Sum the agent token cost recorded on an issue and its descendants, by agent type
   bd comments bd-123 --tokens --json
 
+  # Show the review register: findings and triage decisions, open / fixed / dropped by round
+  bd comments bd-123 --findings --json
+
 ```
 bd comments [issue-id] [flags]
 bd comments [command]
@@ -33,6 +36,7 @@ bd comments [command]
 **Flags:**
 
 ```
+      --findings      Show the review register of this issue: the findings of its kind review and code-review records and the kind triage decisions on them, open, fixed or dropped, by round
       --kind string   List only comments of this kind, as structured records
       --last          With --kind: return only the most recent one
       --local-time    Show timestamps in local time instead of UTC

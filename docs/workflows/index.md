@@ -36,6 +36,9 @@ The three phases, in the chemistry metaphor the CLI uses:
   run/PR, cross-rig bead) that park a step until the world catches up.
 - [Sign-off](/workflows/signoff) — agents summarize the calls they made when
   closing a bead; you approve or dispute each one afterwards.
+- [Review register](/workflows/review-register) — review findings with stable
+  ids and severities, and the lead's triage decisions, folded into what is
+  open, fixed or dropped per round.
 - [Approval](/workflows/approval) — new beads start pending until you approve
   them; agents can't claim them and `bd ready` skips them.
 - [Glossary](/workflows/glossary) — project terms with Markdown definitions,

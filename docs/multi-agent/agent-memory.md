@@ -224,6 +224,9 @@ bd comments bd-a1b2 --kind handoff --json          # every handoff, data parsed
 bd comments bd-a1b2 --kind handoff --last --json   # the latest one only
 ```
 
+A kind is lowercase letters, digits, `_` and `-`, starting with a letter
+(`code-review`, `handoff`).
+
 The kind is the first line of the stored comment (`bd-kind: handoff`), so
 kinded comments export, import and sync like any comment.
 
@@ -231,6 +234,12 @@ The `tokens` kind is how agent token cost is recorded on a bead: a Claude Code
 hook posts one per subagent stop, and `bd comments bd-a1b2 --tokens` adds them up
 per role, for the bead and its descendants. See
 [Subagent token cost](/integrations/claude-code#subagent-token-cost).
+
+The `review`, `code-review` and `triage` kinds can carry a structured record of
+review findings and the decisions taken on them. A body that is a JSON record
+is validated when written, and `bd comments bd-a1b2 --findings` folds the
+comments into what is open, fixed or dropped per round. Prose bodies of those
+kinds stay valid. See [Review register](/workflows/review-register).
 
 ## Waiting on the user
 

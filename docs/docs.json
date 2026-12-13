@@ -258,6 +258,7 @@
           "workflows/formulas",
           "workflows/gates",
           "workflows/signoff",
+          "workflows/review-register",
           "workflows/approval",
           "workflows/glossary",
           "workflows/wisps",

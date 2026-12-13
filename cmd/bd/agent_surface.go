@@ -79,6 +79,10 @@ var (
 	waitMetadataKeys = []string{metaWait, metaWaitNote, metaWaitAt, metaWaitBy}
 
 	agentNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+	// commentKindRe is agentNameRe plus a hyphen after the first character, so
+	// a comment kind can be code-review. Stages and link kinds keep agentNameRe.
+	commentKindRe = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 )
 
 // configList reads a list-valued config key in either YAML-list or
@@ -361,7 +365,7 @@ func splitCommentKind(text string) (kind, body string) {
 	rest := text[len(commentKindHeader):]
 	line, body, _ := strings.Cut(rest, "\n")
 	kind = strings.TrimSpace(line)
-	if !agentNameRe.MatchString(kind) {
+	if !commentKindRe.MatchString(kind) {
 		return "", text
 	}
 	return kind, body
