@@ -87,6 +87,8 @@ func runExport(cmd *cobra.Command, args []string) error {
 
 	ctx := rootCtx
 
+	warnExportIntoWorktreeCopy(os.Stderr, exportOutput)
+
 	if usesProxiedServer() {
 		if uowProvider == nil {
 			return HandleErrorRespectJSON("proxied-server UOW provider not initialized")

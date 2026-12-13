@@ -128,6 +128,20 @@ func maybeAutoExport(ctx context.Context, allowEmptyOverwrite bool) error {
 	return runAutoExport(sessionCtx, allowEmptyOverwrite, endSession)
 }
 
+// autoExportFilePath is the file auto-export writes inside beadsDir: the
+// configured export.path, else issues.jsonl (global-issues.jsonl with --global).
+func autoExportFilePath(beadsDir string) string {
+	exportPath := config.GetString("export.path")
+	if exportPath == "" {
+		if globalFlag {
+			exportPath = "global-issues.jsonl"
+		} else {
+			exportPath = "issues.jsonl"
+		}
+	}
+	return filepath.Join(beadsDir, exportPath)
+}
+
 // runAutoExport is maybeAutoExport's body. ctx carries the read session, which
 // endSession closes: it is called once the last store read is done, before the
 // warnings, the git add and the state save, none of which touch the store.
@@ -139,15 +153,7 @@ func runAutoExport(ctx context.Context, allowEmptyOverwrite bool, endSession fun
 
 	// Resolve the export path before throttle/check detection so all decisions
 	// refer to the path that would actually be written.
-	exportPath := config.GetString("export.path")
-	if exportPath == "" {
-		if globalFlag {
-			exportPath = "global-issues.jsonl"
-		} else {
-			exportPath = "issues.jsonl"
-		}
-	}
-	fullPath := filepath.Join(beadsDir, exportPath)
+	fullPath := autoExportFilePath(beadsDir)
 
 	// Load state + interval.
 	state := loadExportAutoState(beadsDir)
