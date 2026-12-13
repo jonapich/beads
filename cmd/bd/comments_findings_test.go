@@ -47,7 +47,7 @@ func TestValidateReviewRecord(t *testing.T) {
 		{"round zero", "review", `{"round":0,"findings":[]}`, "round 0 (want a whole number >= 1)"},
 		{"round fraction", "triage", `{"round":1.5,"decisions":[]}`, "round 1.5"},
 		{"round too large to fold", "review", `{"round":2147483648,"findings":[]}`, "round 2147483648"},
-		{"round string","review", `{"round":"2","findings":[]}`, `round "2"`},
+		{"round string", "review", `{"round":"2","findings":[]}`, `round "2"`},
 		{"finding not an object", "review", `{"findings":["R1-1"]}`, "finding #1 is not an object"},
 		{"finding without id", "review", `{"findings":[{"severity":"nit","summary":"s"}]}`, "finding #1: id is required"},
 		{"finding id shape", "review", `{"findings":[{"id":"1-1","severity":"nit","summary":"s"}]}`, `finding #1: id "1-1"`},
