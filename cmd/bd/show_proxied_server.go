@@ -565,6 +565,9 @@ func proxiedRenderIssue(ctx context.Context, uw uow.UnitOfWork, issue *types.Iss
 	}
 	fmt.Print(formatApprovalBlock(issue))
 	fmt.Print(formatChoicesBlock(issue))
+	if !isWisp {
+		fmt.Print(bundleBlockFor(ctx, issue, proxiedIssueReader))
+	}
 
 	if issue.Description != "" {
 		fmt.Printf("\n%s\n%s\n", ui.RenderBold("DESCRIPTION"), uimd.RenderMarkdown(issue.Description))

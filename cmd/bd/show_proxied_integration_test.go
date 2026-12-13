@@ -637,6 +637,33 @@ func TestProxiedServerShow2B(t *testing.T) {
 		}
 	})
 
+	t.Run("show_bundle_block", func(t *testing.T) {
+		t.Parallel()
+		p := newSharedProxiedProject(t, bd, "sbb")
+		a := bdProxiedCreate(t, bd, p.dir, "Bundle primary", "--type", "task")
+		b := bdProxiedCreate(t, bd, p.dir, "Bundle second", "--type", "task")
+		c := bdProxiedCreate(t, bd, p.dir, "Not bundled", "--type", "task")
+		if out, err := bdProxiedRun(t, bd, p.dir, "update", a.ID, b.ID, "--set-metadata", "bundle="+a.ID); err != nil {
+			t.Fatalf("bd update --set-metadata failed: %v\n%s", err, out)
+		}
+
+		out := bdProxiedShowRaw(t, bd, p.dir, b.ID)
+		for _, want := range []string{
+			"BUNDLE",
+			"primary " + a.ID,
+			"2 beads",
+			a.ID + ": Bundle primary",
+			"Shared hand-offs are on the primary: bd comments " + a.ID,
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("show %s lacks %q: %s", b.ID, want, out)
+			}
+		}
+		if out := bdProxiedShowRaw(t, bd, p.dir, c.ID); strings.Contains(out, "BUNDLE") {
+			t.Errorf("an unbundled bead must show no BUNDLE: %s", out)
+		}
+	})
+
 	t.Run("show_refs_json_map_shape", func(t *testing.T) {
 		t.Parallel()
 		p := newSharedProxiedProject(t, bd, "srj")

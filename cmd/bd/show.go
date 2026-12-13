@@ -256,6 +256,7 @@ var showCmd = &cobra.Command{
 			}
 			fmt.Print(formatApprovalBlock(issue))
 			fmt.Print(formatChoicesBlock(issue))
+			fmt.Print(bundleBlockFor(ctx, issue, issueStore.IssueReader))
 
 			// Content sections — always show DESCRIPTION header so the user
 			// can distinguish "empty" from "hidden" (GH#3336).

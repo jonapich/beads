@@ -241,6 +241,46 @@ is validated when written, and `bd comments bd-a1b2 --findings` folds the
 comments into what is open, fixed or dropped per round. Prose bodies of those
 kinds stay valid. See [Review register](/workflows/review-register).
 
+## Bundles
+
+One agent run sometimes works several beads as a single unit: one lead, one
+shared set of hand-offs. A bundle marks those beads, so any of them tells a
+reader who else is in the run and where the shared comments live.
+
+A bundle is a convention on metadata, not a command or a new field. Every
+member, the primary included, carries `bundle=<primary id>`:
+
+```bash
+bd update bd-a1b2 bd-c3d4 bd-e5f6 --set-metadata bundle=bd-a1b2
+```
+
+`bd show` on any member then prints the bundle between the header and the
+description. Each row is that bead's status, priority and own stage:
+
+```text
+BUNDLE  primary bd-a1b2 · 3 beads
+  ◆ ◐ bd-a1b2: Fix the parser P2 · code
+  · ○ bd-c3d4: Update the docs P2
+  · ✓ bd-e5f6: Add a test P2 · verify
+  Shared hand-offs are on the primary: bd comments bd-a1b2
+```
+
+- Post shared comments on the primary. Each member keeps its own stage:
+  `bd update <id> --stage ...` per bead.
+- Set `BEADS_FOCUS` to the same ids, primary first, so a comment with no id
+  lands on the primary (see [Session focus](/reference/configuration#session-focus)).
+- The key stays after close, as a record of the run the bead was worked in, and
+  closed members are still listed.
+- To re-bundle, set the key again: `bd update bd-c3d4 bd-e5f6 --set-metadata
+  bundle=bd-c3d4`. Closed members keep the value they had. To take one bead out:
+  `bd update bd-e5f6 --unset-metadata bundle`.
+- A bundle of one shows nothing, a bead with no key is unchanged, and chains are
+  not followed: the primary is the key's value. A primary that is not in this
+  tracker is listed as `(not in this tracker)`.
+- `bd show --json` carries the key as `metadata.bundle`, with no extra field.
+  List the members with
+  `bd list --metadata-field bundle=bd-a1b2 --all --json`.
+
 ## Waiting on the user
 
 Beads that need a human decision should stay out of agents' queues and show
