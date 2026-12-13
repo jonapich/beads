@@ -22,6 +22,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/steveyegge/beads/internal/beads"
+	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/internal/ui"
 	"github.com/steveyegge/beads/issueops"
 )
@@ -36,7 +37,10 @@ come from config link.kinds (default: mock, artifact, capture, build, commit,
 doc). Adding a URL that is already linked under the same kind updates its note.
 
 When the issue waits on this kind (bd update --wait-on <kind>), the same write
-ends the wait.
+ends the wait. When the user sent the issue back for exactly this kind (bd
+approval --revise --wait-on <kind>) and it is still waiting, the same write
+also puts it back to pending approval in the user's queue, so link the artifact
+last.
 
 --file stores a capture: it copies the file into captures/<id>/ under the
 tracker's beads directory (the main checkout's, also when run from a linked git
@@ -197,9 +201,11 @@ func printTypedLink(l typedLink) {
 // re-read inside the write transaction, so it can only race another edit of
 // the same link.<kind> key.
 //
-// extraUnset names further metadata keys to drop in the same patch (bd link add
-// uses it to clear a wait the new link satisfies).
-func writeLinkKinds(ctx context.Context, id string, byKind map[string][]typedLink, extraUnset ...string) error {
+// extra carries further edits for the same patch: its metadata Set and Unset
+// and its label edits are merged in (bd link add uses it to clear a wait the
+// new link satisfies and, for a bead the user sent back to wait on that link, to
+// put it back to pending approval).
+func writeLinkKinds(ctx context.Context, id string, byKind map[string][]typedLink, extra issueops.IssuePatch) error {
 	lifecycle, err := openIssueLifecycle()
 	if err != nil {
 		return err
@@ -222,7 +228,12 @@ func writeLinkKinds(ctx context.Context, id string, byKind map[string][]typedLin
 		}
 		patch.Metadata.Set[key] = raw
 	}
-	patch.Metadata.Unset = append(patch.Metadata.Unset, extraUnset...)
+	for k, v := range extra.Metadata.Set {
+		patch.Metadata.Set[k] = v
+	}
+	patch.Metadata.Unset = append(patch.Metadata.Unset, extra.Metadata.Unset...)
+	patch.Labels.Add = append(patch.Labels.Add, extra.Labels.Add...)
+	patch.Labels.Remove = append(patch.Labels.Remove, extra.Labels.Remove...)
 	if len(patch.Metadata.Set) == 0 {
 		patch.Metadata.Set = nil
 	}
@@ -233,37 +244,65 @@ func writeLinkKinds(ctx context.Context, id string, byKind map[string][]typedLin
 	return nil
 }
 
-func readIssueMetadataForLinks(ctx context.Context, rawID string) (string, map[string]json.RawMessage, error) {
+func readIssueMetadataForLinks(ctx context.Context, rawID string) (string, map[string]json.RawMessage, types.Status, error) {
 	id, err := resolveLabelTarget(ctx, rawID)
 	if err != nil {
-		return "", nil, err
+		return "", nil, "", err
 	}
 	rd, err := openIssueReader()
 	if err != nil {
-		return "", nil, err
+		return "", nil, "", err
 	}
 	details, err := rd.Get(ctx, issueops.GetRequest{ID: id, BriefDeps: true})
 	if err != nil {
-		return "", nil, err
+		return "", nil, "", err
 	}
-	return id, metadataMap(details.Metadata), nil
+	return id, metadataMap(details.Metadata), details.Status, nil
+}
+
+// linkExtraPatch builds what a link of this kind adds to the write that stores
+// it. A bead waiting on the kind has the wait ended. When the user sent the bead
+// back asking for exactly that artifact (approval=changes_requested, and
+// approval_wait names the kind, and the wait is still the one the revise
+// recorded), the same patch also puts it back to pending approval, as bd
+// approval --request would, and says so through back. A closed bead is left
+// where it is.
+func linkExtraPatch(meta map[string]json.RawMessage, status types.Status, kind string, now time.Time) (patch issueops.IssuePatch, waitEnded, back bool) {
+	if waitKind, _, _, _ := waitFromMap(meta); waitKind != kind {
+		return patch, false, false
+	}
+	patch.Metadata.Unset = append(patch.Metadata.Unset, waitMetadataKeys...)
+	if status != types.StatusClosed && metaApprovalIs(meta, approvalChangesRequested) && approvalWaitKind(meta) == kind {
+		pending := approvalPatch(approvalPending, "", now)
+		patch.Metadata.Set = pending.Metadata.Set
+		patch.Metadata.Unset = append(patch.Metadata.Unset, pending.Metadata.Unset...)
+		patch.Metadata.Unset = append(patch.Metadata.Unset, metaApprovalWait)
+		patch.Labels = pending.Labels
+		back = true
+	}
+	return patch, true, back
+}
+
+// metaApprovalIs reports whether decoded metadata carries this approval state.
+func metaApprovalIs(meta map[string]json.RawMessage, state string) bool {
+	v, ok := meta[metaApproval]
+	return ok && metadataString(v) == state
 }
 
 // runLinkEdit applies one edit to the issue's link.<kind> array. stored is the
 // capture file `bd link add --file` just stored (nil for --url): it adds a
 // "file" object to the JSON output and a line to the text output.
 func runLinkEdit(ctx context.Context, rawID, kind string, edit func([]typedLink) ([]typedLink, typedLink, string), stored *capturedFile) error {
-	id, meta, err := readIssueMetadataForLinks(ctx, rawID)
+	id, meta, beadStatus, err := readIssueMetadataForLinks(ctx, rawID)
 	if err != nil {
 		return HandleErrorRespectJSON("%v", err)
 	}
 	links, entry, status := edit(linksOfKind(meta, kind))
-	// A link of the kind the bead waits on ends the wait, in the same write.
-	var clearWait []string
-	if waitKind, _, _, _ := waitFromMap(meta); waitKind == kind {
-		clearWait = waitMetadataKeys
-	}
-	if err := writeLinkKinds(ctx, id, map[string][]typedLink{kind: links}, clearWait...); err != nil {
+	// A link of the kind the bead waits on ends the wait, in the same write; for a
+	// bead the user sent back waiting on exactly that kind, it is also the
+	// hand-back to the user's approval queue.
+	extra, waitEnded, back := linkExtraPatch(meta, beadStatus, kind, time.Now())
+	if err := writeLinkKinds(ctx, id, map[string][]typedLink{kind: links}, extra); err != nil {
 		return HandleErrorRespectJSON("link add: %s: %v", id, err)
 	}
 	SetLastTouchedID(id)
@@ -271,8 +310,11 @@ func runLinkEdit(ctx context.Context, rawID, kind string, edit func([]typedLink)
 	last.Kind = kind
 	if jsonOutput {
 		out := map[string]interface{}{"status": status, "issue_id": id, "link": last}
-		if len(clearWait) > 0 {
+		if waitEnded {
 			out["wait_cleared"] = true
+		}
+		if back {
+			out["approval"] = approvalPending
 		}
 		if stored != nil {
 			out["file"] = stored
@@ -288,14 +330,17 @@ func runLinkEdit(ctx context.Context, rawID, kind string, edit func([]typedLink)
 			fmt.Printf("  already stored %s\n", stored.Path)
 		}
 	}
-	if len(clearWait) > 0 {
+	if waitEnded {
 		fmt.Printf("no longer waiting on %s\n", kind)
+	}
+	if back {
+		fmt.Printf("%s is back in the user's approval queue\n", id)
 	}
 	return nil
 }
 
 func runLinkRemove(ctx context.Context, rawID, kind, url string) error {
-	id, meta, err := readIssueMetadataForLinks(ctx, rawID)
+	id, meta, _, err := readIssueMetadataForLinks(ctx, rawID)
 	if err != nil {
 		return HandleErrorRespectJSON("%v", err)
 	}
@@ -323,7 +368,7 @@ func runLinkRemove(ctx context.Context, rawID, kind, url string) error {
 	if len(removed) == 0 {
 		return HandleErrorRespectJSON("no link with url %q on %s", url, id)
 	}
-	if err := writeLinkKinds(ctx, id, changed); err != nil {
+	if err := writeLinkKinds(ctx, id, changed, issueops.IssuePatch{}); err != nil {
 		return HandleErrorRespectJSON("link rm: %s: %v", id, err)
 	}
 	SetLastTouchedID(id)

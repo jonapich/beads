@@ -385,6 +385,17 @@ bd ready and bd update --claim, like a pending one. The note is also posted as a
 the user's queue. bd list --approval changes_requested lists what the agents
 must rework.
 
+--revise --wait-on &lt;kind&gt; (a link kind: mock, capture, build, ...) is for "I
+need to see X before I can decide". It records the wait on the bead (as bd
+update --wait-on does; --wait-note "..." adds a note) and remembers that the
+user asked for it. When the agent then links that kind (bd link add &lt;id&gt; --kind
+&lt;kind&gt; ..., or --file for a capture), the same write ends the wait and puts the
+bead back to pending approval in the user's queue, as --request would. Link the
+artifact last: the link is the hand-back. Only a wait named by --revise does
+this; a wait the agent sets itself with bd update --wait-on, or a bare
+--revise, still needs --request. Approving, rejecting, --request or another
+--revise drops the wait the earlier --revise named.
+
 State lives in metadata (approval, approval_at, approval_by, approval_note); the
 needs-approval label marks the pending and changes-requested ones. The toggle only decides what new
 beads start as: turning it off leaves the beads already pending pending.
@@ -399,6 +410,7 @@ Examples:
   bd approval bd-123 bd-124 --approve
   bd approval bd-125 --reject --note "not now"
   bd approval bd-126 --revise --note "split the API part into its own bead"
+  bd approval bd-127 --revise --note "need a capture to decide" --wait-on capture
 
 ```
 bd approval <id>... [--approve | --reject | --revise | --request] [flags]
@@ -407,11 +419,13 @@ bd approval <id>... [--approve | --reject | --revise | --request] [flags]
 **Flags:**
 
 ```
-      --approve       Approve the bead(s)
-      --note string   With --approve: a note recorded as approval_note. With --reject: the reason. With --revise: what to change (required)
-      --reject        Close the bead(s) as rejected (the reason is --note)
-      --request       Mark open bead(s) as awaiting approval
-      --revise        Send bead(s) back to the agent with requested changes (needs --note; the note is also posted as a 'bd-kind: user' comment)
+      --approve            Approve the bead(s)
+      --note string        With --approve: a note recorded as approval_note. With --reject: the reason. With --revise: what to change (required)
+      --reject             Close the bead(s) as rejected (the reason is --note)
+      --request            Mark open bead(s) as awaiting approval
+      --revise             Send bead(s) back to the agent with requested changes (needs --note; the note is also posted as a 'bd-kind: user' comment)
+      --wait-note string   With --revise --wait-on: a note recorded with the wait
+      --wait-on string     With --revise: the link kind (config link.kinds) the user waits on; bd link add of that kind puts the bead back to pending
 ```
 
 ### bd assign
@@ -1257,7 +1271,10 @@ come from config link.kinds (default: mock, artifact, capture, build, commit,
 doc). Adding a URL that is already linked under the same kind updates its note.
 
 When the issue waits on this kind (bd update --wait-on &lt;kind&gt;), the same write
-ends the wait.
+ends the wait. When the user sent the issue back for exactly this kind (bd
+approval --revise --wait-on &lt;kind&gt;) and it is still waiting, the same write
+also puts it back to pending approval in the user's queue, so link the artifact
+last.
 
 --file stores a capture: it copies the file into captures/&lt;id&gt;/ under the
 tracker's beads directory (the main checkout's, also when run from a linked git

@@ -10,6 +10,8 @@ package main
 //	bd approval <id>... --approve [--note "..."]
 //	bd approval <id>... --reject [--note "reason"]   close it as rejected
 //	bd approval <id>... --revise --note "what to change"   send it back to the agent
+//	bd approval <id>... --revise --note "..." --wait-on capture   ... and let bd link
+//	                                      add of that kind put it back (see link_typed.go)
 //	bd approval <id>... --request         mark an open bead pending (also: put a
 //	                                      revised bead back in the user's queue)
 //	bd create ... --approved              create already approved (see below)
@@ -55,6 +57,11 @@ const (
 	metaApprovalAt   = "approval_at"
 	metaApprovalBy   = "approval_by"
 	metaApprovalNote = "approval_note"
+
+	// metaApprovalWait records the link kind a --revise --wait-on named. It is
+	// the intent that lets bd link add of that kind put the bead back to pending;
+	// a wait the agent sets itself (bd update --wait-on) never carries it.
+	metaApprovalWait = "approval_wait"
 
 	approvalPending  = "pending"
 	approvalApproved = "approved"
@@ -118,6 +125,50 @@ func approvalPatch(state, note string, now time.Time) issueops.IssuePatch {
 		patch.Labels.Add = []string{labelNeedsApproval}
 	} else {
 		patch.Labels.Remove = []string{labelNeedsApproval}
+	}
+	return patch
+}
+
+// approvalWaitReq is the wait a --revise names: the link kind the user needs to
+// see before the bead comes back, with an optional note.
+type approvalWaitReq struct{ Kind, Note string }
+
+// approvalWaitKind returns the link kind a revise named on this bead ("" when
+// none).
+func approvalWaitKind(meta map[string]json.RawMessage) string {
+	if v, ok := meta[metaApprovalWait]; ok {
+		return metadataString(v)
+	}
+	return ""
+}
+
+// approvalActPatch is approvalPatch plus the wait bookkeeping of an approval
+// action. With wait (only --revise passes one) it records the wait and the
+// approval_wait marker. Without one, a marker left by an earlier revise is
+// dropped, and with it the wait it named (when that wait is still the one the
+// marker names): the wait is obsolete once the user approves or rejects, the
+// agent runs --request, or the user sends the bead back again without one. A
+// wait with no marker is never touched.
+func approvalActPatch(meta json.RawMessage, state, note string, wait *approvalWaitReq, now time.Time) issueops.IssuePatch {
+	patch := approvalPatch(state, note, now)
+	if wait != nil {
+		waitSet, waitUnset := waitMetadataEdits(wait.Kind, wait.Note, currentActor(), now)
+		for _, kv := range waitSet {
+			k, v, _ := strings.Cut(kv, "=")
+			patch.Metadata.Set[k] = storageString(v)
+		}
+		patch.Metadata.Unset = append(patch.Metadata.Unset, waitUnset...)
+		patch.Metadata.Set[metaApprovalWait] = storageString(wait.Kind)
+		return patch
+	}
+	m := metadataMap(meta)
+	marker := approvalWaitKind(m)
+	if _, has := m[metaApprovalWait]; !has {
+		return patch
+	}
+	patch.Metadata.Unset = append(patch.Metadata.Unset, metaApprovalWait)
+	if kind, _, _, _ := waitFromMap(m); kind != "" && kind == marker {
+		patch.Metadata.Unset = append(patch.Metadata.Unset, waitMetadataKeys...)
 	}
 	return patch
 }
@@ -227,6 +278,9 @@ func approvalClaimRefusal(id string, labels []string) error {
 func approvalClaimRefusalFor(id string, labels []string, meta json.RawMessage) error {
 	if containsString(labels, labelNeedsApproval) && approvalState(meta) == approvalChangesRequested {
 		idArg, idNote := remedy.CommandArg(runtime.GOOS, id, "<issue-id>")
+		if kind := approvalWaitKind(metadataMap(meta)); kind != "" {
+			return fmt.Errorf("%s has changes requested by the user and waits on a %s (bd comments %s --kind user --last): bd link add %s --kind %s ... returns it to the user's queue; it can't be claimed yet%s", id, kind, idArg, idArg, kind, idNote)
+		}
 		return fmt.Errorf("%s has changes requested by the user (bd comments %s --kind user --last): revise it, then bd approval %s --request; it can't be claimed yet%s", id, idArg, idArg, idNote)
 	}
 	return approvalClaimRefusal(id, labels)
@@ -242,10 +296,19 @@ func formatApprovalBlock(issue *types.Issue) string {
 	case approvalPending:
 		return fmt.Sprintf("\n%s %s\n", ui.RenderBold("APPROVAL:"), state)
 	case approvalRejected, approvalChangesRequested:
-		if note := approvalNote(issue.Metadata); note != "" {
-			return fmt.Sprintf("\n%s %s (%s)\n", ui.RenderBold("APPROVAL:"), state, note)
+		waiting := ""
+		if state == approvalChangesRequested {
+			if kind := approvalWaitKind(metadataMap(issue.Metadata)); kind != "" {
+				waiting = " — waiting on " + kind
+				if _, waitNote, _, _ := issueWait(issue.Metadata); waitNote != "" {
+					waiting += ": " + waitNote
+				}
+			}
 		}
-		return fmt.Sprintf("\n%s %s\n", ui.RenderBold("APPROVAL:"), state)
+		if note := approvalNote(issue.Metadata); note != "" {
+			return fmt.Sprintf("\n%s %s (%s)%s\n", ui.RenderBold("APPROVAL:"), state, note, waiting)
+		}
+		return fmt.Sprintf("\n%s %s%s\n", ui.RenderBold("APPROVAL:"), state, waiting)
 	}
 	return ""
 }
@@ -329,6 +392,11 @@ func primeApprovalCount(state string) int {
 // State changes
 
 func applyApprovalState(ctx context.Context, id, state, note string) error {
+	return applyApprovalPatch(ctx, id, approvalPatch(state, note, time.Now()))
+}
+
+// applyApprovalPatch writes an approval patch (approvalPatch or approvalActPatch).
+func applyApprovalPatch(ctx context.Context, id string, patch issueops.IssuePatch) error {
 	lifecycle, err := openIssueLifecycle()
 	if err != nil {
 		return err
@@ -340,7 +408,7 @@ func applyApprovalState(ctx context.Context, id, state, note string) error {
 	_, err = lifecycle.Update(opsCtx, issueops.UpdateRequest{
 		Actor:   currentActor(),
 		IssueID: id,
-		Patch:   approvalPatch(state, note, time.Now()),
+		Patch:   patch,
 	})
 	if err != nil {
 		return err
@@ -391,11 +459,13 @@ type approvalResult struct {
 	IssueID  string `json:"issue_id"`
 	Approval string `json:"approval,omitempty"`
 	Note     string `json:"note,omitempty"`
+	Wait     string `json:"wait,omitempty"`
 	Error    string `json:"error,omitempty"`
 }
 
-// approvalAct applies one action to one id.
-func approvalAct(ctx context.Context, raw, action, note string) approvalResult {
+// approvalAct applies one action to one id. wait is the link kind a --revise
+// waits on (nil for none, and for every other action).
+func approvalAct(ctx context.Context, raw, action, note string, wait *approvalWaitReq) approvalResult {
 	res := approvalResult{IssueID: raw}
 	fail := func(format string, a ...any) approvalResult {
 		res.Error = fmt.Sprintf(format, a...)
@@ -417,7 +487,7 @@ func approvalAct(ctx context.Context, raw, action, note string) approvalResult {
 	SetLastTouchedID(id)
 	switch action {
 	case "approve":
-		if err := applyApprovalState(ctx, id, approvalApproved, note); err != nil {
+		if err := applyApprovalPatch(ctx, id, approvalActPatch(d.Metadata, approvalApproved, note, nil, time.Now())); err != nil {
 			return fail("%v", err)
 		}
 		res.Approval, res.Note = approvalApproved, note
@@ -428,7 +498,7 @@ func approvalAct(ctx context.Context, raw, action, note string) approvalResult {
 		if err := closeAsRejected(ctx, id, note); err != nil {
 			return fail("closing: %v", err)
 		}
-		if err := applyApprovalState(ctx, id, approvalRejected, note); err != nil {
+		if err := applyApprovalPatch(ctx, id, approvalActPatch(d.Metadata, approvalRejected, note, nil, time.Now())); err != nil {
 			return fail("closed, but recording the rejection failed: %v", err)
 		}
 		res.Approval, res.Note = approvalRejected, note
@@ -438,18 +508,21 @@ func approvalAct(ctx context.Context, raw, action, note string) approvalResult {
 		}
 		// State first: the gate holds even if the comment fails, and
 		// approval_note keeps the text.
-		if err := applyApprovalState(ctx, id, approvalChangesRequested, note); err != nil {
+		if err := applyApprovalPatch(ctx, id, approvalActPatch(d.Metadata, approvalChangesRequested, note, wait, time.Now())); err != nil {
 			return fail("%v", err)
 		}
 		if err := addCommentAnyRoute(ctx, "approval", id, currentActor(), joinCommentKind(commentKindUser, note)); err != nil {
 			return fail("marked changes_requested, but posting the note as a comment failed: %v (the note is in approval_note)", err)
 		}
 		res.Approval, res.Note = approvalChangesRequested, note
+		if wait != nil {
+			res.Wait = wait.Kind
+		}
 	case "request":
 		if d.Status == types.StatusClosed {
 			return fail("%s is closed; --request applies to open beads (reopen it first)", id)
 		}
-		if err := applyApprovalState(ctx, id, approvalPending, ""); err != nil {
+		if err := applyApprovalPatch(ctx, id, approvalActPatch(d.Metadata, approvalPending, "", nil, time.Now())); err != nil {
 			return fail("%v", err)
 		}
 		res.Approval = approvalPending
@@ -480,6 +553,8 @@ func reportApprovalResults(results []approvalResult) error {
 				fmt.Printf("%s Approved %s\n", ui.RenderPass("✓"), r.IssueID)
 			case r.Approval == approvalRejected:
 				fmt.Printf("%s Rejected %s\n", ui.RenderPass("✓"), r.IssueID)
+			case r.Approval == approvalChangesRequested && r.Wait != "":
+				fmt.Printf("%s Sent %s back for changes; it returns to the user's queue when a %s is linked\n", ui.RenderPass("✓"), r.IssueID, r.Wait)
 			case r.Approval == approvalChangesRequested:
 				fmt.Printf("%s Sent %s back for changes\n", ui.RenderPass("✓"), r.IssueID)
 			default:
@@ -568,6 +643,17 @@ bd ready and bd update --claim, like a pending one. The note is also posted as a
 the user's queue. bd list --approval changes_requested lists what the agents
 must rework.
 
+--revise --wait-on <kind> (a link kind: mock, capture, build, ...) is for "I
+need to see X before I can decide". It records the wait on the bead (as bd
+update --wait-on does; --wait-note "..." adds a note) and remembers that the
+user asked for it. When the agent then links that kind (bd link add <id> --kind
+<kind> ..., or --file for a capture), the same write ends the wait and puts the
+bead back to pending approval in the user's queue, as --request would. Link the
+artifact last: the link is the hand-back. Only a wait named by --revise does
+this; a wait the agent sets itself with bd update --wait-on, or a bare
+--revise, still needs --request. Approving, rejecting, --request or another
+--revise drops the wait the earlier --revise named.
+
 State lives in metadata (approval, approval_at, approval_by, approval_note); the
 needs-approval label marks the pending and changes-requested ones. The toggle only decides what new
 beads start as: turning it off leaves the beads already pending pending.
@@ -581,7 +667,8 @@ Examples:
   bd approval bd-123
   bd approval bd-123 bd-124 --approve
   bd approval bd-125 --reject --note "not now"
-  bd approval bd-126 --revise --note "split the API part into its own bead"`,
+  bd approval bd-126 --revise --note "split the API part into its own bead"
+  bd approval bd-127 --revise --note "need a capture to decide" --wait-on capture`,
 	Args:          cobra.MinimumNArgs(1),
 	SilenceUsage:  true,
 	SilenceErrors: true,
@@ -609,6 +696,23 @@ Examples:
 		}
 		if actions == 0 && note != "" {
 			return HandleErrorRespectJSON("--note needs --approve, --reject or --revise")
+		}
+		var wait *approvalWaitReq
+		waitOn, _ := cmd.Flags().GetString("wait-on")
+		waitOn = strings.TrimSpace(waitOn)
+		waitNote, _ := cmd.Flags().GetString("wait-note")
+		waitNote = strings.TrimSpace(waitNote)
+		if cmd.Flags().Changed("wait-on") || cmd.Flags().Changed("wait-note") {
+			switch {
+			case !revise:
+				return HandleErrorRespectJSON("--wait-on and --wait-note apply to --revise")
+			case !cmd.Flags().Changed("wait-on"):
+				return HandleErrorRespectJSON("--wait-note needs --wait-on")
+			}
+			if err := validateLinkKind(waitOn); err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			wait = &approvalWaitReq{Kind: waitOn, Note: waitNote}
 		}
 		ctx := rootCtx
 		if actions == 0 {
@@ -642,7 +746,7 @@ Examples:
 		}
 		results := make([]approvalResult, 0, len(args))
 		for _, raw := range args {
-			results = append(results, approvalAct(ctx, raw, action, note))
+			results = append(results, approvalAct(ctx, raw, action, note, wait))
 		}
 		return reportApprovalResults(results)
 	},
@@ -654,6 +758,8 @@ func init() {
 	approvalCmd.Flags().Bool("revise", false, "Send bead(s) back to the agent with requested changes (needs --note; the note is also posted as a 'bd-kind: user' comment)")
 	approvalCmd.Flags().Bool("request", false, "Mark open bead(s) as awaiting approval")
 	approvalCmd.Flags().String("note", "", "With --approve: a note recorded as approval_note. With --reject: the reason. With --revise: what to change (required)")
+	approvalCmd.Flags().String("wait-on", "", "With --revise: the link kind (config link.kinds) the user waits on; bd link add of that kind puts the bead back to pending")
+	approvalCmd.Flags().String("wait-note", "", "With --revise --wait-on: a note recorded with the wait")
 	approvalCmd.ValidArgsFunction = issueIDCompletion
 	rootCmd.AddCommand(approvalCmd)
 }

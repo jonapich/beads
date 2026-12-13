@@ -231,6 +231,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `bd list --approval changes_requested` lists what the agents must rework,
     `bd prime` counts them and tells the agent to revise the bead and run
     `bd approval <id> --request`, which puts it back to pending.
+  - `bd approval <id>... --revise --note "..." --wait-on <kind> [--wait-note
+    "..."]` sends a bead back that needs an artifact before the user can decide.
+    It records the wait (`wait`, `wait_note`, `wait_at`, `wait_by`, as
+    `bd update --wait-on` does) and `approval_wait=<kind>`; `bd show`'s
+    `APPROVAL:` line says `waiting on <kind>`. `bd link add <id> --kind <kind>`
+    (or `--file` for a capture) then ends the wait and puts the bead back to
+    `approval=pending` in the same write, and prints that it is back in the
+    user's queue (`--json` adds `"approval":"pending"`). Only a wait named by
+    `--revise` returns the bead: a bare `--revise`, a wait set with
+    `bd update --wait-on`, another link kind, a cleared wait or a closed bead
+    behave as before. `--approve`, `--reject`, `--request` and a later
+    `--revise` without `--wait-on` drop the wait.
 
 - **`arrival_seq`, a commit-ordered create sequence on wisp-plane rows.**
   While a workspace journals, every `ephemeral` or `no_history` bead it creates

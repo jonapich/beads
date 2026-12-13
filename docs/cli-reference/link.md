@@ -37,7 +37,10 @@ come from config link.kinds (default: mock, artifact, capture, build, commit,
 doc). Adding a URL that is already linked under the same kind updates its note.
 
 When the issue waits on this kind (bd update --wait-on &lt;kind&gt;), the same write
-ends the wait.
+ends the wait. When the user sent the issue back for exactly this kind (bd
+approval --revise --wait-on &lt;kind&gt;) and it is still waiting, the same write
+also puts it back to pending approval in the user's queue, so link the artifact
+last.
 
 --file stores a capture: it copies the file into captures/&lt;id&gt;/ under the
 tracker's beads directory (the main checkout's, also when run from a linked git

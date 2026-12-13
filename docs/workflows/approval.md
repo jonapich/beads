@@ -101,6 +101,30 @@ to do: read your note, edit the bead to match, then run
 Nothing returns it automatically, so an agent can make several edits first. You
 can send it back again, approve it or reject it from either state.
 
+### When you need to see something first
+
+If you can't decide without seeing an artifact, say which one when you send the
+bead back:
+
+```bash
+bd approval bd-7c7c --revise --note "need a capture to decide" --wait-on capture
+```
+
+`--wait-on` takes a link kind (`mock`, `capture`, `build`, and the rest of
+`link.kinds`); `--wait-note "..."` adds a note. The bead records the wait, as
+`bd update --wait-on` does, and `bd show` adds `waiting on capture` to its
+`APPROVAL:` line. When the agent then links that kind, with
+`bd link add bd-7c7c --file shot.png` or `--kind build --url ...`, the same
+write ends the wait and puts the bead back to pending, in your queue, with the
+artifact in its links. Agents should link the artifact last: the link is the
+hand-back.
+
+Only a wait named by `--revise` does this. A bare `--revise`, or a wait the
+agent set itself with `bd update --wait-on`, still needs `--request`. Linking a
+different kind, clearing the wait with `bd update --clear-wait`, or a closed
+bead, return nothing. Approving, rejecting, `--request`, or sending the bead
+back again without `--wait-on`, drops the wait.
+
 ## What the gate does
 
 The `needs-approval` label is the gate, not the toggle:
@@ -122,6 +146,8 @@ to `bd serve` directly.
 | `approval` | `pending`, `changes_requested`, `approved` or `rejected` |
 | `approval_at`, `approval_by` | when and by whom the state was last set |
 | `approval_note` | the approval note, the rejection reason, or what to change |
+| `approval_wait` | the link kind a `--revise --wait-on` named; linking it returns the bead to pending |
+| `wait`, `wait_note`, `wait_at`, `wait_by` | the wait itself, the same keys `bd update --wait-on` writes |
 
 The `needs-approval` label is added while a bead is pending or sent back for
 changes and removed when it is decided, so label-based views see the same set.
