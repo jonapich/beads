@@ -58,6 +58,22 @@ type tokensReport struct {
 	Self        tokenTotals           `json:"self"`
 	Descendants tokenDescendantTotals `json:"descendants"`
 	Total       tokenTotals           `json:"total"`
+	// Bundle is present only when the issue carries metadata bundle=<primary>
+	// and the bundle has at least two beads in this tracker. It is additive:
+	// self, descendants and total are the issue's own, as for an unbundled bead.
+	Bundle *tokensBundle `json:"bundle,omitempty"`
+}
+
+// tokensBundle is the roll-up over every member of a bundle and their
+// descendants (see collectBundleTokens). It is never folded into Descendants,
+// which means the descendants of the one issue asked about.
+type tokensBundle struct {
+	Primary string `json:"primary"`
+	// Members are the bundle's beads present in this tracker: the primary first,
+	// then the rest by id; closed members included. A missing primary is not
+	// listed.
+	Members []string `json:"members"`
+	tokenTotals
 }
 
 // tokenIssue is one issue's kind `tokens` comment source: its id and its
@@ -253,6 +269,14 @@ func rollupTokens(issues []tokenIssue) tokensReport {
 // read one issue at a time with Get, as export does: the listing's comment
 // hydration is not available over a remote reader.
 func collectTokenIssues(ctx context.Context, rd issueops.Reader, rootID string) ([]tokenIssue, error) {
+	return collectTokenTree(ctx, rd, rootID, map[string]bool{})
+}
+
+// collectTokenTree is collectTokenIssues with the visited set supplied by the
+// caller, so that several roots can be walked into one pool without reading an
+// issue twice: the root and everything it reaches are added to visited, and an
+// issue already in it is skipped.
+func collectTokenTree(ctx context.Context, rd issueops.Reader, rootID string, visited map[string]bool) ([]tokenIssue, error) {
 	root, err := rd.Get(ctx, issueops.GetRequest{ID: rootID, IncludeComments: true, BriefDeps: true})
 	if err != nil {
 		return nil, err
@@ -261,7 +285,7 @@ func collectTokenIssues(ctx context.Context, rd issueops.Reader, rootID string) 
 		return nil, fmt.Errorf("%s not found", rootID)
 	}
 	issues := []tokenIssue{{ID: rootID, Comments: toTokenComments(root.Comments)}}
-	visited := map[string]bool{rootID: true}
+	visited[rootID] = true
 	unlimited := 0
 	for queue := []string{rootID}; len(queue) > 0; queue = queue[1:] {
 		page, err := rd.List(ctx, issueops.ListRequest{
@@ -320,6 +344,10 @@ func runCommentsTokens(ctx context.Context, rawID string) error {
 		return HandleErrorRespectJSON("%v", err)
 	}
 	rep := rollupTokens(issues)
+	rep.Bundle, err = collectBundleTokens(ctx, rd, id)
+	if err != nil {
+		return HandleErrorRespectJSON("%v", err)
+	}
 	if jsonOutput {
 		return outputJSON(rep)
 	}
@@ -357,6 +385,53 @@ func printTokensReport(rep tokensReport) {
 	if d := rep.Descendants; d.Issues > 0 {
 		fmt.Printf("incl. %s: %s tokens · %s\n", countNoun(d.Issues, "descendant"), groupDigits(d.Tokens), countNoun(d.Agents, "agent"))
 	}
+	if b := rep.Bundle; b != nil {
+		fmt.Printf("bundle %s (%s): %s tokens · %s\n", b.Primary, countNoun(len(b.Members), "bead"),
+			groupDigits(b.Tokens), countNoun(b.Agents, "agent"))
+	}
+}
+
+// collectBundleTokens is the bundle roll-up of `bd comments <id> --tokens`.
+// When id carries metadata bundle=<primary> (see bundle.go) and the bundle has
+// at least two beads in this tracker, it pools every member and each member's
+// persistent descendants and applies the same dedup rule as rollupTokens: the
+// newest record per agent_id counts once, whichever member holds it. It works
+// from any member, not only the primary. The read order, which settles ties, is
+// the primary, then the other members by id, each followed by its descendants in
+// breadth-first order; an issue reached twice (a member that is also a
+// descendant of another) is read once. It returns nil for a bead without the
+// key, for a bundle of one, and for a wisp.
+func collectBundleTokens(ctx context.Context, rd issueops.Reader, id string) (*tokensBundle, error) {
+	details, err := rd.Get(ctx, issueops.GetRequest{ID: id, BriefDeps: true})
+	if err != nil {
+		return nil, err
+	}
+	if details == nil || details.Ephemeral || bundleKeyOf(&details.Issue) == "" {
+		return nil, nil
+	}
+	view, err := readBundle(ctx, rd, &details.Issue)
+	if err != nil {
+		return nil, fmt.Errorf("reading the bundle of %s: %w", id, err)
+	}
+	if view == nil || len(view.Members) < 2 {
+		return nil, nil
+	}
+	out := &tokensBundle{Primary: view.Primary, Members: make([]string, 0, len(view.Members))}
+	visited := map[string]bool{}
+	var pooled []tokenIssue
+	for _, m := range view.Members {
+		out.Members = append(out.Members, m.ID)
+		if visited[m.ID] {
+			continue
+		}
+		tree, err := collectTokenTree(ctx, rd, m.ID, visited)
+		if err != nil {
+			return nil, err
+		}
+		pooled = append(pooled, tree...)
+	}
+	out.tokenTotals = rollupTokens(pooled).Total
+	return out, nil
 }
 
 func countNoun(n int, noun string) string {

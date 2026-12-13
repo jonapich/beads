@@ -146,6 +146,27 @@ incl. 4 descendants: 1,100,000 tokens · 4 agents
 
 `--tokens` cannot be combined with `--kind` or `--last`.
 
+### Bundle roll-up
+
+The hook posts each record on the bead its prompt names, so the cost of a [bundle](/multi-agent/agent-memory#bundles) (beads worked as one unit, each carrying metadata `bundle=<primary id>`) is spread over its members. When the bead you ask about carries that key, and the bundle has at least two beads in this tracker, `--tokens` adds a bundle roll-up. It works from any member, not only the primary, and `self`, `descendants` and `total` stay the bead's own.
+
+In text, one more line closes the report:
+
+```text
+bundle bd-a1b2 (3 beads): 1,500,000 tokens · 9 agents
+```
+
+In `--json`, a `bundle` key joins the three blocks. It is absent for a bead with no key and for a bundle of one, so the output of those is unchanged:
+
+```json
+"bundle":{"primary":"bd-a1b2","members":["bd-a1b2","bd-c3d4","bd-e5f6"],
+ "tokens":1500000,"agents":9,"unknown_agents":1,"tool_uses":310,"minutes":96.5,
+ "by_role":{"coder":{"tokens":1100000,"agents":5,"unknown_agents":0,"tool_uses":200,"minutes":60},
+            "advisor":{"tokens":400000,"agents":4,"unknown_agents":1,"tool_uses":110,"minutes":36.5}}}
+```
+
+`members` lists the bundle's beads that exist in this tracker, the primary first and then the rest by id, closed ones included; the other fields are those of `total`. It pools every member and every persistent descendant of a member under the rules below (rule 6), and it is never added to `descendants`, which keeps meaning the descendants of the one bead you asked about.
+
 ### How the totals are deduplicated
 
 1. Only comments of kind `tokens` whose body is a JSON object count.
@@ -153,6 +174,7 @@ incl. 4 descendants: 1,100,000 tokens · 4 agents
 3. The newest record of a group counts: the highest `created_at`, and on a tie the later one in the bead's comment order; across beads, the root counts as earliest, then its descendants in breadth-first order (level by level).
 4. An agent's tokens count when its newest record has a whole number >= 0 in `tokens`. Otherwise the agent is counted in `unknown_agents` and adds 0. `tool_uses` and `minutes` are summed when they are numbers.
 5. Roll-up: the records of the root and of every descendant are pooled, and step 2 runs over the whole pool (the same `agent_id` on two beads counts once, newest wins). Each agent is then attributed to the bead that holds its newest record.
+6. Bundle roll-up: the same, over the pool of every member of the bundle and each member's descendants (the same `agent_id` on two members counts once, newest wins). The read order that settles a tie is the primary, then the other members by id, each followed by its descendants in breadth-first order. A bead reached twice, such as a member that is also another member's child, is read once.
 
 Comments written before bd shipped the hook, by a script that posts `{agent_type, agent_id, tokens, tool_uses, minutes}` as a kind `tokens` comment, follow the same rules and need no migration.
 

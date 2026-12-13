@@ -280,6 +280,12 @@ BUNDLE  primary bd-a1b2 · 3 beads
 - `bd show --json` carries the key as `metadata.bundle`, with no extra field.
   List the members with
   `bd list --metadata-field bundle=bd-a1b2 --all --json`.
+- Token cost is spread over the members, because each record sits on the bead
+  its agent's prompt named. `bd comments bd-c3d4 --tokens` on any member adds a
+  `bundle` roll-up over every member and their descendants, counting the newest
+  record of each agent once, and ends the text with `bundle bd-a1b2 (3 beads):
+  1,500,000 tokens · 9 agents`. See
+  [Bundle roll-up](/integrations/claude-code#bundle-roll-up).
 
 ## Waiting on the user
 
