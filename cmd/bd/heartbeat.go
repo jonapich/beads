@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/steveyegge/beads/internal/metrics"
+	"github.com/steveyegge/beads/internal/remedy"
 	"github.com/steveyegge/beads/internal/ui"
 	"github.com/steveyegge/beads/issueops"
 )
@@ -229,7 +230,7 @@ func runHeartbeatFocus(ctx context.Context) error {
 			failed++
 			entries = append(entries, heartbeatFocusEntry{ID: id, Status: "error", Error: err.Error()})
 			if !jsonOutput {
-				fmt.Fprintf(os.Stderr, "%s %s: %s\n", ui.RenderFail("✗"), id, err)
+				fmt.Fprintf(os.Stderr, "%s %s: %s\n", ui.RenderFail("✗"), id, remedy.PrintedMessage(err))
 			}
 		}
 	}
