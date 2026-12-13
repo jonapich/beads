@@ -1108,6 +1108,7 @@ git status                  # Check changed files
 - ` + "`bd unclaim <id>`" + ` - Release stuck issue (agent crashed)
 - ` + "`bd update <id> --title/--description/--design`" + ` - Update fields inline (` + "`--notes`" + ` replaces existing notes and requires ` + "`--force`" + ` once set; prefer ` + "`--append-notes`" + `)
 - ` + "`bd comments add <id> \"text\" --author \"<role> · <model>\"`" + ` - Add a comment, signed as yourself (` + "`BEADS_COMMENT_AUTHOR`" + ` sets the default author)
+- ` + "`BEADS_FOCUS=\"<id> <id>\"`" + ` - Name the beads this session works on once; ` + "`bd comments add \"text\"`" + `, ` + "`bd comment`" + `, ` + "`bd heartbeat`" + ` and ` + "`bd show --current`" + ` then default to it (the first id is the primary)
 - ` + "`bd label add <id> <label>`" + ` / ` + "`bd label remove <id> <label>`" + ` - Manage labels
 - ` + "`bd close <id1> <id2> ...`" + ` - Close completed issues (` + "`--reason=\"explanation\"`" + ` records why)
 - **WARNING**: Do NOT use ` + "`bd edit`" + ` - it opens $EDITOR (vim/nano) which blocks agents

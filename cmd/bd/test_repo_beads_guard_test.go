@@ -115,6 +115,9 @@ func testMainInner(m *testing.M) int {
 	// A bd parent (say, a git hook or `bd` driving `go test`) must not make
 	// this binary's bd subprocesses skip the workspace gate's writer queue.
 	_ = os.Unsetenv(workspacegate.InheritedHoldEnv)
+	// An agent session's BEADS_FOCUS must not change the defaults the in-process
+	// unit tests pin (an omitted id is an error, --current falls back).
+	_ = os.Unsetenv(focusEnv)
 	origWD, _ := os.Getwd()
 	// Computed once and reused below for the pin, the ceiling-var boundary,
 	// and the guard's own watch setup, so all three agree on exactly which

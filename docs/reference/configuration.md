@@ -334,6 +334,37 @@ export BEADS_ACTOR="my-github-handle"
 
 A harness can set `BEADS_COMMENT_AUTHOR` once per agent instead of passing the flag on every call. The `--author` flag wins over the variable, a blank variable counts as unset, and with neither the author is the actor as before. The variable signs comments only: claims, assignees and audit events still name the actor.
 
+### Session focus
+
+A session (an agent and the hooks and subagents it starts) can name the beads it works on once, in the `BEADS_FOCUS` environment variable, so that nothing has to guess the bead from prompt text. Commands that take a single bead id then default to it:
+
+```bash
+export BEADS_FOCUS="bd-12 bd-14"
+bd comments add "Tests are green"      # comments on bd-12, the primary
+bd comment "Tests are green"           # the same, shorthand
+bd heartbeat                           # refreshes the leases on bd-12 and bd-14
+bd show --current                      # shows bd-12
+```
+
+The value is read like this, and the same rules apply to every command:
+
+- Ids are separated by any run of whitespace and/or commas.
+- Order matters: the first id is the primary.
+- A repeated id is dropped; the first occurrence keeps its place.
+- A blank value counts as unset.
+- A token that is not shaped like an issue id is an error naming the variable (`BEADS_FOCUS: "x'y" is not an issue id`), reported before any store is opened.
+- Ids are full ids. A focus id is matched exactly, so a stale or mistyped id fails instead of landing on a neighbouring bead.
+
+With `BEADS_FOCUS` unset, or blank, every command behaves as it always did: an omitted id is an error. An id you type always wins over the focus. Nothing is stored in the database or the workspace, and a subagent inherits its lead's focus.
+
+| Command | With `BEADS_FOCUS` set |
+|---|---|
+| `bd comments add`, `bd comment` | The id may be omitted and the comment goes to the primary. The first argument is taken as the id only when it is shaped like one; otherwise every argument is comment text. A one-word hyphenated text such as `follow-up` looks like an id, so pass text like that with `-f`, or name the id. A reserved word (`list`, `add`, `rm`, `delete`) as the first argument is still refused. |
+| `bd heartbeat` | With no id, refreshes every id in the focus, in order. A bead with no live claim (open, closed, released or reclaimed) is skipped, which lets a lead heartbeat a whole bundle when it claimed only some of its beads. It exits non-zero when any id fails (an unknown id, or a bead someone else holds) or when none was refreshed. With `--json` the no-id form always prints an array of `{"id","status","owner"}`, `{"id","status":"skipped","reason":"not held"}` or `{"id","status":"error","error"}` entries; with an id typed, the output is the single object it always was. |
+| `bd show --current` | The primary, ahead of the in-progress, hooked and last-touched fallbacks. An unknown primary is an error naming the variable, never a silent fall-through. It also gives a script one validated id as JSON. |
+
+A hook that must pick one of several beads (for example by the ids a prompt names) reads and splits `$BEADS_FOCUS` itself with the rules above, then passes the id it chose explicitly.
+
 ## Project-Level Settings (Database)
 
 These are written to the Dolt database by `bd config set` and have no env var override, with one exception: `versioned-history.enabled` also honors `BD_VERSIONED_HISTORY_ENABLED` (see [Versioned Issue History](#versioned-issue-history)). Common namespaces:
@@ -594,6 +625,7 @@ Selected commonly-used variables:
 | `BEADS_ACTOR` | Actor identity (preferred over `BD_ACTOR`, which is a deprecated alias) |
 | `BEADS_IDENTITY` | Sender identity for `bd mail` |
 | `BEADS_COMMENT_AUTHOR` | Default author for `bd comments add` and `bd comment` when `--author` is not given (see [Comment author](#comment-author)) |
+| `BEADS_FOCUS` | The beads this session works on, separated by spaces or commas, the first being the primary. `bd comments add`, `bd comment`, `bd heartbeat` and `bd show --current` default to it when no id is typed (see [Session focus](#session-focus)) |
 | `BEADS_FSCK_TIMEOUT` | Runtime-only timeout for the pre-push `dolt fsck --quiet` integrity check (default `30s`) |
 | `BEADS_INIT_GATE_TIMEOUT` | How long `bd init` waits for another bd process (another init, or live commands on the same workspace or shared server) to release the workspace gate before refusing (default `60s`; accepts durations like `2m` or bare seconds like `90`) |
 | `BEADS_GATE_WAIT_TIMEOUT` | How long an ordinary bd command waits while a maintenance operation (`bd init`, backup restore, migrate, bootstrap — on the same workspace, or on any project sharing the server in shared-server mode) holds or is queued for the workspace gate, before failing (default `30s`; accepts durations like `1m` or bare seconds like `90`; `0` fails immediately, for scripts that want the old fail-fast behavior). Queued maintenance operations run one after another and a waiting command waits for all of them; a queued one only delays a command, never fails it, and stops queueing others after 10s if it cannot get in. Git hooks always fail fast |

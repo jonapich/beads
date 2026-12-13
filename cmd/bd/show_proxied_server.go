@@ -151,7 +151,7 @@ func resolveShowProxiedIDs(ctx context.Context, in *showProxiedInput) error {
 			return HandleErrorRespectJSON("%v", err)
 		}
 		if currentID == "" {
-			return HandleErrorRespectJSON("no current issue found (no in-progress, hooked, or recently touched issues)")
+			return HandleErrorRespectJSON("%s", noCurrentIssueMessage)
 		}
 		in.ids = []string{currentID}
 	}

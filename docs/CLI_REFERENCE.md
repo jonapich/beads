@@ -525,8 +525,15 @@ The comment is written as the actor unless you name an author, exactly as with
 'bd comments add': --author wins, then BEADS_COMMENT_AUTHOR, then the actor.
 --kind stores a kinded comment (see 'bd comments add --help').
 
+With BEADS_FOCUS set (ids separated by spaces or commas, the first is the
+primary) the id may be omitted and the comment goes to the primary. The first
+argument is taken as the id only when it is shaped like one, otherwise every
+argument is comment text; an id you name always wins. With BEADS_FOCUS unset,
+an omitted id is an error.
+
 Examples:
   bd comment bd-123 "Working on this now"
+  bd comment "Working on this now"            # to the primary of $BEADS_FOCUS
   bd comment bd-123 Working on this now
   echo "comment from pipe" | bd comment bd-123 --stdin
   bd comment bd-123 --file notes.txt
@@ -536,7 +543,7 @@ Note: "comment" (singular) only adds a comment — it has no "list" subcommand.
 To list comments on an issue, use the plural form: bd comments &lt;id&gt;
 
 ```
-bd comment <id> [text...] [flags]
+bd comment [id] [text...] [flags]
 ```
 
 **Flags:**
@@ -590,9 +597,20 @@ default author. A harness can set BEADS_COMMENT_AUTHOR once per agent instead
 of passing --author each time; --author wins over the variable, and with
 neither set the author is the actor, as before.
 
+A session can name the beads it works on once in BEADS_FOCUS (ids separated by
+spaces or commas, the first is the primary). With it set the issue id may be
+omitted and the comment goes to the primary: the first argument is taken as the
+id only when it is shaped like one, otherwise every argument is comment text.
+An id you name always wins. Pass the text with -f (or --json-file with --kind)
+to be sure it is never read as an id. With BEADS_FOCUS unset, an omitted id is
+an error.
+
 Examples:
   # Add a comment
   bd comments add bd-123 "Working on this now"
+
+  # Add a comment to the primary bead of $BEADS_FOCUS
+  bd comments add "Working on this now"
 
   # Sign a comment as an agent
   bd comments add bd-123 "Tests are green" --author 'coder · Sonnet 5.5 · high'
@@ -1113,12 +1131,22 @@ and committed, once. Leases are only enforceable on the node that granted them;
 cross-machine claim visibility rides the issue's status and assignee, which do
 commit.
 
+With no id, heartbeat refreshes every bead in BEADS_FOCUS (ids separated by
+spaces or commas; full ids only). A bead with no live claim (open, closed,
+released or reclaimed) is skipped, not counted as a failure, so a session can
+name all its beads while holding only some; a bead someone else holds, or an
+unknown id, is a failure. It exits non-zero when any id fails or when none was
+refreshed. With
+--json the no-id form always prints an array of &#123;"id","status",...&#125; entries
+(status heartbeat, skipped or error). With BEADS_FOCUS unset an id is required.
+
 Examples:
   bd heartbeat bd-123
   bd hb bd-123
+  BEADS_FOCUS="bd-123 bd-456" bd heartbeat
 
 ```
-bd heartbeat <id>
+bd heartbeat [id]
 ```
 
 **Aliases:** hb
@@ -1903,7 +1931,7 @@ bd show [id...] [--id=<id>...] [--current] [flags]
       --comments-tail int      Render only the last N comments in text output, preceded by one elision line naming how many older ones were hidden (text output only; 0, the default, renders every comment unchanged; N must be >= 0)
       --context                Print a compact, size-bounded briefing for an agent starting cold: the issue's text, its parent's decisions, deps, children, links, metadata and recent comments
       --context-comments int   With --context: number of most recent comments to include (default 3) (default 3)
-      --current                Show the currently active issue (in-progress, hooked, or last touched)
+      --current                Show the currently active issue (the primary of $BEADS_FOCUS, else in-progress, hooked, or last touched)
       --field string           Print one field raw: description, design, notes, acceptance, title, status, type, priority, assignee, stage, labels, metadata, or metadata.KEY
       --id stringArray         Issue ID (use for IDs that look like flags, e.g., --id=gt--xyz)
       --include-comments       Stream full comment bodies in JSON output (--json only; may be slow on issues with many comments). Without it the comments field is absent entirely, not truncated: an issue with comments carries comment_count and comments_omitted=true, so check those before reading an absent comments field as none.

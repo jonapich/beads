@@ -28,12 +28,22 @@ and committed, once. Leases are only enforceable on the node that granted them;
 cross-machine claim visibility rides the issue's status and assignee, which do
 commit.
 
+With no id, heartbeat refreshes every bead in BEADS_FOCUS (ids separated by
+spaces or commas; full ids only). A bead with no live claim (open, closed,
+released or reclaimed) is skipped, not counted as a failure, so a session can
+name all its beads while holding only some; a bead someone else holds, or an
+unknown id, is a failure. It exits non-zero when any id fails or when none was
+refreshed. With
+--json the no-id form always prints an array of &#123;"id","status",...&#125; entries
+(status heartbeat, skipped or error). With BEADS_FOCUS unset an id is required.
+
 Examples:
   bd heartbeat bd-123
   bd hb bd-123
+  BEADS_FOCUS="bd-123 bd-456" bd heartbeat
 
 ```
-bd heartbeat <id> [flags]
+bd heartbeat [id] [flags]
 ```
 
 **Aliases:** hb

@@ -22,39 +22,65 @@ import (
 // The exit code is the worker contract: 0 = lease refreshed; nonzero = the
 // lease is gone and the worker should stop.
 func runHeartbeatProxied(ctx context.Context, id string) error {
+	issue, err := heartbeatProxiedOne(ctx, id)
+	if err != nil {
+		var open *proxiedOpenError
+		if errors.As(err, &open) {
+			// Failing to open the unit of work was always returned as itself.
+			return open.err
+		}
+		return HandleErrorRespectJSON("%v", err)
+	}
+	return renderHeartbeatSuccess(issue.ID, issue.Title)
+}
+
+// proxiedOpenError marks the failure to open the read unit of work, which
+// runHeartbeatProxied returns unprinted, as it always did, while every other
+// failure is printed through HandleErrorRespectJSON.
+type proxiedOpenError struct{ err error }
+
+func (e *proxiedOpenError) Error() string { return e.err.Error() }
+func (e *proxiedOpenError) Unwrap() error { return e.err }
+
+// heartbeatProxiedOne refreshes one issue's lease on the proxied-server plane
+// and returns the issue it refreshed. The errors are returned with the text the
+// command has always printed, wrapping the cause, so runHeartbeatProxied only
+// prints them and the focus loop can still classify them with errors.Is.
+func heartbeatProxiedOne(ctx context.Context, id string) (*types.Issue, error) {
 	issue, err := proxiedHeartbeatTarget(ctx, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	heartbeater, err := proxiedHeartbeater()
 	if err != nil {
-		return HandleErrorRespectJSON("heartbeat %s: %v", issue.ID, err)
+		return nil, fmt.Errorf("heartbeat %s: %w", issue.ID, err)
 	}
 	if _, err := heartbeater.Heartbeat(ctx, issueops.HeartbeatRequest{
 		Actor:   currentActor(),
 		IssueID: issue.ID,
 	}); err != nil {
-		return HandleErrorRespectJSON("heartbeat %s: %v", issue.ID, err)
+		return nil, fmt.Errorf("heartbeat %s: %w", issue.ID, err)
 	}
 	SetLastTouchedID(issue.ID)
-	return renderHeartbeatSuccess(issue.ID, issue.Title)
+	return issue, nil
 }
 
 // proxiedHeartbeatTarget reads the row a proxied heartbeat names, on either
 // plane (a wisp resolves here and the role refuses it as ephemeral), for its
-// canonical id and the title the feedback line prints.
+// canonical id and the title the feedback line prints. The id is matched
+// exactly.
 func proxiedHeartbeatTarget(ctx context.Context, id string) (*types.Issue, error) {
 	uw, err := proxiedOpenReadUOW(ctx)
 	if err != nil {
-		return nil, err
+		return nil, &proxiedOpenError{err: err}
 	}
 	defer uw.Close(ctx)
 	issue, _, err := workapi.GetIssueOrWisp(ctx, workapi.NewUOWDetailSource(uw), id)
 	if errors.Is(err, storage.ErrNotFound) {
-		return nil, HandleErrorRespectJSON("issue %s not found", id)
+		return nil, fmt.Errorf("issue %s not found", id)
 	}
 	if err != nil {
-		return nil, HandleErrorRespectJSON("resolving %s: %v", id, err)
+		return nil, fmt.Errorf("resolving %s: %w", id, err)
 	}
 	return issue, nil
 }

@@ -46,9 +46,20 @@ default author. A harness can set BEADS_COMMENT_AUTHOR once per agent instead
 of passing --author each time; --author wins over the variable, and with
 neither set the author is the actor, as before.
 
+A session can name the beads it works on once in BEADS_FOCUS (ids separated by
+spaces or commas, the first is the primary). With it set the issue id may be
+omitted and the comment goes to the primary: the first argument is taken as the
+id only when it is shaped like one, otherwise every argument is comment text.
+An id you name always wins. Pass the text with -f (or --json-file with --kind)
+to be sure it is never read as an id. With BEADS_FOCUS unset, an omitted id is
+an error.
+
 Examples:
   # Add a comment
   bd comments add bd-123 "Working on this now"
+
+  # Add a comment to the primary bead of $BEADS_FOCUS
+  bd comments add "Working on this now"
 
   # Sign a comment as an agent
   bd comments add bd-123 "Tests are green" --author 'coder · Sonnet 5.5 · high'

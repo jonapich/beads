@@ -94,7 +94,7 @@ var showCmd = &cobra.Command{
 				return HandleErrorRespectJSON("%v", err)
 			}
 			if currentID == "" {
-				return HandleErrorRespectJSON("no current issue found (no in-progress, hooked, or recently touched issues)")
+				return HandleErrorRespectJSON("%s", noCurrentIssueMessage)
 			}
 			args = []string{currentID}
 		}
@@ -364,7 +364,7 @@ func init() {
 	showCmd.Flags().StringArray("id", nil, "Issue ID (use for IDs that look like flags, e.g., --id=gt--xyz)")
 	showCmd.Flags().Bool("local-time", false, "Show timestamps in local time instead of UTC (date-only fields are always local)")
 	showCmd.Flags().BoolP("watch", "w", false, "Watch for changes and auto-refresh display")
-	showCmd.Flags().Bool("current", false, "Show the currently active issue (in-progress, hooked, or last touched)")
+	showCmd.Flags().Bool("current", false, "Show the currently active issue (the primary of $BEADS_FOCUS, else in-progress, hooked, or last touched)")
 	showCmd.Flags().Bool("include-dependents", false, "Stream full dependent issues in JSON output (--json only; may be slow on hub beads)")
 	showCmd.Flags().Bool("include-comments", false, "Stream full comment bodies in JSON output (--json only; may be slow on issues with many comments). "+
 		"Without it the comments field is absent entirely, not truncated: an issue with comments carries "+

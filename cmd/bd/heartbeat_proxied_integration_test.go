@@ -243,4 +243,59 @@ func TestProxiedServerHeartbeat(t *testing.T) {
 			t.Errorf("refresh heartbeat minted Dolt commits: %d -> %d, want none", commitsAfter, commitsRefresh)
 		}
 	})
+
+	// BEADS_FOCUS on the proxied route: no id heartbeats every id the caller
+	// holds, skips one it does not, and fails when none is held, as on the direct
+	// routes (TestEmbeddedFocusHeartbeat).
+	t.Run("focus_heartbeats_held_and_skips_the_rest", func(t *testing.T) {
+		held := bdProxiedCreate(t, bd, p.dir, "Focus held", "--type", "task")
+		bdProxiedUpdate(t, bd, p.dir, held.ID, "--claim", "--actor", "worker-f")
+		idle := bdProxiedCreate(t, bd, p.dir, "Focus idle", "--type", "task")
+
+		env := []string{"BEADS_FOCUS=" + held.ID + " " + idle.ID}
+		out, stderr, err := bdProxiedRunBuffersWithEnv(t, bd, p.dir, env, "--actor", "worker-f", "heartbeat")
+		if err != nil {
+			t.Fatalf("focus heartbeat: %v\nstdout:\n%s\nstderr:\n%s", err, out, stderr)
+		}
+		if !strings.Contains(out, "Heartbeat "+held.ID) || !strings.Contains(out, idle.ID+" skipped (not held)") {
+			t.Errorf("unexpected focus heartbeat output:\n%s", out)
+		}
+
+		out, _, err = bdProxiedRunBuffersWithEnv(t, bd, p.dir, env, "--actor", "worker-f", "heartbeat", "--json")
+		if err != nil {
+			t.Fatalf("focus heartbeat --json: %v\n%s", err, out)
+		}
+		start := strings.Index(out, "[")
+		var entries []map[string]any
+		if start < 0 || json.Unmarshal([]byte(out[start:]), &entries) != nil || len(entries) != 2 ||
+			entries[0]["status"] != "heartbeat" || entries[1]["status"] != "skipped" {
+			t.Errorf("focus heartbeat --json is not [heartbeat, skipped]:\n%s", out)
+		}
+
+		_, _, err = bdProxiedRunBuffersWithEnv(t, bd, p.dir, []string{"BEADS_FOCUS=" + idle.ID}, "--actor", "worker-f", "heartbeat")
+		if err == nil {
+			t.Error("focus heartbeat with no held id exited 0")
+		}
+		_, _, err = bdProxiedRunBuffersWithEnv(t, bd, p.dir, []string{"BEADS_FOCUS=hbt-doesnotexist"}, "--actor", "worker-f", "heartbeat")
+		if err == nil {
+			t.Error("focus heartbeat with an unknown id exited 0")
+		}
+	})
+
+	t.Run("focus_comment_goes_to_the_primary", func(t *testing.T) {
+		first := bdProxiedCreate(t, bd, p.dir, "Focus primary", "--type", "task")
+		second := bdProxiedCreate(t, bd, p.dir, "Focus secondary", "--type", "task")
+		env := []string{"BEADS_FOCUS=" + first.ID + "," + second.ID}
+		out, stderr, err := bdProxiedRunBuffersWithEnv(t, bd, p.dir, env, "comments", "add", "to the primary")
+		if err != nil {
+			t.Fatalf("focus comments add: %v\nstdout:\n%s\nstderr:\n%s", err, out, stderr)
+		}
+		if !strings.Contains(out, first.ID) {
+			t.Errorf("the comment did not report the primary %s:\n%s", first.ID, out)
+		}
+		_, stderr, err = bdProxiedRunBuffersWithEnv(t, bd, p.dir, nil, "comments", "add")
+		if err == nil || !strings.Contains(stderr, "requires at least 1 arg(s)") {
+			t.Errorf("comments add with no id and no focus: err=%v stderr=%q", err, stderr)
+		}
+	})
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/steveyegge/beads/internal/types"
@@ -55,6 +56,17 @@ func TestResolveCurrentIssueIDFromNeverFallsBackOnAFailure(t *testing.T) {
 		func() string { t.Fatal("fallback called after a failed read"); return "" })
 	if !errors.Is(err, refusal) || got != "" {
 		t.Fatalf("got (%q, %v), want (\"\", an error wrapping the refusal)", got, err)
+	}
+}
+
+// A malformed BEADS_FOCUS is refused before any store is looked at, naming the
+// variable; the focus-outranks-in-progress and unknown-id legs need a store and
+// are in TestEmbeddedFocusShowCurrent.
+func TestResolveCurrentIssueIDRefusesAMalformedFocus(t *testing.T) {
+	t.Setenv(focusEnv, "bd-1 not an id")
+	got, err := resolveCurrentIssueID(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "BEADS_FOCUS") || got != "" {
+		t.Fatalf("got (%q, %v), want (\"\", an error naming BEADS_FOCUS)", got, err)
 	}
 }
 

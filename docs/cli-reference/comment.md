@@ -15,8 +15,15 @@ The comment is written as the actor unless you name an author, exactly as with
 'bd comments add': --author wins, then BEADS_COMMENT_AUTHOR, then the actor.
 --kind stores a kinded comment (see 'bd comments add --help').
 
+With BEADS_FOCUS set (ids separated by spaces or commas, the first is the
+primary) the id may be omitted and the comment goes to the primary. The first
+argument is taken as the id only when it is shaped like one, otherwise every
+argument is comment text; an id you name always wins. With BEADS_FOCUS unset,
+an omitted id is an error.
+
 Examples:
   bd comment bd-123 "Working on this now"
+  bd comment "Working on this now"            # to the primary of $BEADS_FOCUS
   bd comment bd-123 Working on this now
   echo "comment from pipe" | bd comment bd-123 --stdin
   bd comment bd-123 --file notes.txt
@@ -26,7 +33,7 @@ Note: "comment" (singular) only adds a comment — it has no "list" subcommand.
 To list comments on an issue, use the plural form: bd comments &lt;id&gt;
 
 ```
-bd comment <id> [text...] [flags]
+bd comment [id] [text...] [flags]
 ```
 
 **Flags:**

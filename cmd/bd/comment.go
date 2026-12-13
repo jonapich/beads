@@ -67,9 +67,22 @@ See: bd comment --help`, id)
 // Left unguarded, that word silently resolves via ResolvePartialID's
 // substring/prefix fallback to whatever existing bead or wisp id happens to
 // contain it, and the comment lands on the WRONG issue with no error.
+//
+// With $BEADS_FOCUS set the id may be omitted, so zero positionals are allowed;
+// the reserved-word checks still run on whatever comes first, so
+// `bd comment add "x"` keeps failing. With it unset this is exactly what it was.
 func validateCommentArgs(cmd *cobra.Command, args []string) error {
-	if err := cobra.MinimumNArgs(1)(cmd, args); err != nil {
-		return err
+	focus, err := focusIDs()
+	if err != nil {
+		return HandleErrorRespectJSON("%v", err)
+	}
+	if len(focus) == 0 {
+		if err := cobra.MinimumNArgs(1)(cmd, args); err != nil {
+			return err
+		}
+	}
+	if len(args) == 0 {
+		return nil
 	}
 	switch args[0] {
 	case "list":
@@ -104,7 +117,7 @@ See: bd comment --help`)
 }
 
 var commentCmd = &cobra.Command{
-	Use:     "comment <id> [text...]",
+	Use:     "comment [id] [text...]",
 	GroupID: "issues",
 	Short:   "Add a comment to an issue",
 	Long: `Add a comment to an issue.
@@ -115,8 +128,15 @@ The comment is written as the actor unless you name an author, exactly as with
 'bd comments add': --author wins, then BEADS_COMMENT_AUTHOR, then the actor.
 --kind stores a kinded comment (see 'bd comments add --help').
 
+With BEADS_FOCUS set (ids separated by spaces or commas, the first is the
+primary) the id may be omitted and the comment goes to the primary. The first
+argument is taken as the id only when it is shaped like one, otherwise every
+argument is comment text; an id you name always wins. With BEADS_FOCUS unset,
+an omitted id is an error.
+
 Examples:
   bd comment bd-123 "Working on this now"
+  bd comment "Working on this now"            # to the primary of $BEADS_FOCUS
   bd comment bd-123 Working on this now
   echo "comment from pipe" | bd comment bd-123 --stdin
   bd comment bd-123 --file notes.txt
@@ -137,8 +157,12 @@ To list comments on an issue, use the plural form: bd comments <id>`,
 			}
 		}()
 
-		id := args[0]
-		textArgs := args[1:]
+		// The id is args[0], or $BEADS_FOCUS's primary when focus is set and the
+		// first argument is not id-shaped (see splitFocusID).
+		id, textArgs, fromFocus, err := splitFocusID(args)
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
 
 		commentText, kinded, err := kindedCommentText(cmd, textArgs)
 		if err != nil {
@@ -175,15 +199,15 @@ To list comments on an issue, use the plural form: bd comments <id>`,
 				// "resolving %s: %v"'s generic wording (and the "no issue
 				// found matching" text underneath a plain not-found) would be
 				// false here. Say what actually happened instead.
-				return HandleErrorRespectJSON("id abbreviations are not accepted on comment writes; use the full id from `bd show %s`", id)
+				return HandleErrorRespectJSON("%s", focusDecorate(fmt.Sprintf("id abbreviations are not accepted on comment writes; use the full id from `bd show %s`", id), id, fromFocus))
 			}
-			return HandleErrorRespectJSON("resolving %s: %v", id, err)
+			return HandleErrorRespectJSON("%s", focusDecorate(fmt.Sprintf("resolving %s: %v", id, err), id, fromFocus))
 		}
 		if result == nil || result.Issue == nil {
 			if result != nil {
 				result.Close()
 			}
-			return HandleErrorRespectJSON("issue %s not found", id)
+			return HandleErrorRespectJSON("%s", focusDecorate(fmt.Sprintf("issue %s not found", id), id, fromFocus))
 		}
 		defer result.Close()
 

@@ -24,7 +24,7 @@ bd show [id...] [--id=<id>...] [--current] [flags]
       --comments-tail int      Render only the last N comments in text output, preceded by one elision line naming how many older ones were hidden (text output only; 0, the default, renders every comment unchanged; N must be >= 0)
       --context                Print a compact, size-bounded briefing for an agent starting cold: the issue's text, its parent's decisions, deps, children, links, metadata and recent comments
       --context-comments int   With --context: number of most recent comments to include (default 3) (default 3)
-      --current                Show the currently active issue (in-progress, hooked, or last touched)
+      --current                Show the currently active issue (the primary of $BEADS_FOCUS, else in-progress, hooked, or last touched)
       --field string           Print one field raw: description, design, notes, acceptance, title, status, type, priority, assignee, stage, labels, metadata, or metadata.KEY
       --id stringArray         Issue ID (use for IDs that look like flags, e.g., --id=gt--xyz)
       --include-comments       Stream full comment bodies in JSON output (--json only; may be slow on issues with many comments). Without it the comments field is absent entirely, not truncated: an issue with comments carries comment_count and comments_omitted=true, so check those before reading an absent comments field as none.

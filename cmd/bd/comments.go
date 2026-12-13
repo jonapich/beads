@@ -184,9 +184,22 @@ See: bd comments --help`)
 // issue instead of erroring. Unlike validateCommentArgs, there is no
 // singular/plural confusion to special-case here — "comments add" is already
 // the plural form — so this only runs the word-agnostic generic check.
+//
+// With $BEADS_FOCUS set the id may be omitted, so zero positionals are allowed;
+// the reserved-word check still runs on whatever comes first. With it unset
+// this is exactly what it was.
 func validateCommentsAddArgs(cmd *cobra.Command, args []string) error {
-	if err := cobra.MinimumNArgs(1)(cmd, args); err != nil {
-		return err
+	focus, err := focusIDs()
+	if err != nil {
+		return HandleErrorRespectJSON("%v", err)
+	}
+	if len(focus) == 0 {
+		if err := cobra.MinimumNArgs(1)(cmd, args); err != nil {
+			return err
+		}
+	}
+	if len(args) == 0 {
+		return nil
 	}
 	return checkCommentIDNotReservedWord(args[0])
 }
@@ -226,9 +239,20 @@ default author. A harness can set BEADS_COMMENT_AUTHOR once per agent instead
 of passing --author each time; --author wins over the variable, and with
 neither set the author is the actor, as before.
 
+A session can name the beads it works on once in BEADS_FOCUS (ids separated by
+spaces or commas, the first is the primary). With it set the issue id may be
+omitted and the comment goes to the primary: the first argument is taken as the
+id only when it is shaped like one, otherwise every argument is comment text.
+An id you name always wins. Pass the text with -f (or --json-file with --kind)
+to be sure it is never read as an id. With BEADS_FOCUS unset, an omitted id is
+an error.
+
 Examples:
   # Add a comment
   bd comments add bd-123 "Working on this now"
+
+  # Add a comment to the primary bead of $BEADS_FOCUS
+  bd comments add "Working on this now"
 
   # Sign a comment as an agent
   bd comments add bd-123 "Tests are green" --author 'coder · Sonnet 5.5 · high'
@@ -248,15 +272,21 @@ Examples:
 			}
 		}()
 
-		issueID := args[0]
+		// The id is args[0], or $BEADS_FOCUS's primary when focus is set and the
+		// first argument is not id-shaped. Settled before the text is read and
+		// before the route is chosen, so both routes get the same id.
+		issueID, textArgs, fromFocus, err := splitFocusID(args)
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
 
-		commentText, kinded, err := kindedCommentText(cmd, args[1:])
+		commentText, kinded, err := kindedCommentText(cmd, textArgs)
 		if err != nil {
 			return HandleErrorRespectJSON("%v", err)
 		}
 		if !kinded {
 			commentText, err = requireTextFromSources("comment text", "use positional args or -f to read from file",
-				cmdTextSources(cmd, args[1:]))
+				cmdTextSources(cmd, textArgs))
 			if err != nil {
 				return HandleErrorRespectJSON("%v", err)
 			}
@@ -287,15 +317,15 @@ Examples:
 				// found matching" text underneath a plain not-found) would be
 				// false here. Say what actually happened instead, matching
 				// "bd comment"'s truthful message.
-				return HandleErrorRespectJSON("id abbreviations are not accepted on comment writes; use the full id from `bd show %s`", issueID)
+				return HandleErrorRespectJSON("%s", focusDecorate(fmt.Sprintf("id abbreviations are not accepted on comment writes; use the full id from `bd show %s`", issueID), issueID, fromFocus))
 			}
-			return HandleErrorRespectJSON("resolving %s: %v", issueID, err)
+			return HandleErrorRespectJSON("%s", focusDecorate(fmt.Sprintf("resolving %s: %v", issueID, err), issueID, fromFocus))
 		}
 		if result == nil || result.Issue == nil {
 			if result != nil {
 				result.Close()
 			}
-			return HandleErrorRespectJSON("issue %s not found", issueID)
+			return HandleErrorRespectJSON("%s", focusDecorate(fmt.Sprintf("issue %s not found", issueID), issueID, fromFocus))
 		}
 		defer result.Close()
 		issueID = result.ResolvedID
