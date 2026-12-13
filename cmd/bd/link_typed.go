@@ -42,6 +42,10 @@ approval --revise --wait-on <kind>) and it is still waiting, the same write
 also puts it back to pending approval in the user's queue, so link the artifact
 last.
 
+A commit link can also carry the branch and the git repo the commit lives in.
+bd close --commit records them (and bd orphans --unmerged reads them); adding
+the same commit again here keeps them.
+
 --file stores a capture: it copies the file into captures/<id>/ under the
 tracker's beads directory (the main checkout's, also when run from a linked git
 worktree) and links it under kind capture, in one call. Running it again with
@@ -103,16 +107,7 @@ Examples:
 		}
 		err := runLinkEdit(rootCtx, args[0], kind, func(links []typedLink) ([]typedLink, typedLink, string) {
 			entry := typedLink{URL: url, Note: strings.TrimSpace(note), At: time.Now().UTC().Format(time.RFC3339), By: currentActor()}
-			for i, l := range links {
-				if l.URL == url {
-					if !cmd.Flags().Changed("note") {
-						entry.Note = l.Note
-					}
-					links[i] = entry
-					return links, entry, "updated"
-				}
-			}
-			return append(links, entry), entry, "added"
+			return upsertLink(links, entry, !cmd.Flags().Changed("note"))
 		}, stored)
 		if err != nil && stored != nil && stored.created {
 			// The link was not written: do not leave a capture nothing points at.
@@ -188,11 +183,40 @@ var linkListCmd = &cobra.Command{
 	},
 }
 
+// upsertLink adds entry to links, or replaces the link with the same url. A
+// replaced link keeps its note when keepNote is set, and its branch and repo
+// (the commit facts bd close --commit records) when entry leaves them empty, so
+// re-adding the same commit never wipes them. It returns the new list, the stored
+// entry and "added" or "updated". bd link add and bd close --commit share it.
+func upsertLink(links []typedLink, entry typedLink, keepNote bool) ([]typedLink, typedLink, string) {
+	for i, l := range links {
+		if l.URL != entry.URL {
+			continue
+		}
+		if keepNote {
+			entry.Note = l.Note
+		}
+		if entry.Branch == "" {
+			entry.Branch = l.Branch
+		}
+		if entry.Repo == "" {
+			entry.Repo = l.Repo
+		}
+		links[i] = entry
+		return links, entry, "updated"
+	}
+	return append(links, entry), entry, "added"
+}
+
 func printTypedLink(l typedLink) {
+	url := l.URL
+	if l.Kind == linkKindCommit && commitSHARe.MatchString(l.URL) {
+		url = describeCommitLink(l)
+	}
 	if l.Note != "" {
-		fmt.Printf("%s %s — %s\n", l.Kind, l.URL, l.Note)
+		fmt.Printf("%s %s — %s\n", l.Kind, url, l.Note)
 	} else {
-		fmt.Printf("%s %s\n", l.Kind, l.URL)
+		fmt.Printf("%s %s\n", l.Kind, url)
 	}
 }
 

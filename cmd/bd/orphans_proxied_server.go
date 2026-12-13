@@ -24,6 +24,27 @@ func runOrphansProxiedServer(ctx context.Context, labels, labelsAny []string, fi
 	return reportOrphans(orphans, fix, details)
 }
 
+// closedCommitIssuesProxied is closedCommitIssues on the proxied-server route.
+func closedCommitIssuesProxied(ctx context.Context, labels, labelsAny []string) ([]*types.Issue, error) {
+	uw, err := openProxiedListUOW(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer uw.Close(ctx)
+
+	closed := types.StatusClosed
+	page, err := uw.IssueUseCase().SearchIssues(ctx, "", types.IssueFilter{
+		Status:         &closed,
+		Labels:         labels,
+		LabelsAny:      labelsAny,
+		HasMetadataKey: metaLinkPrefix + linkKindCommit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return page.Items, nil
+}
+
 type uowIssueProvider struct {
 	uw        uow.UnitOfWork
 	ctx       context.Context

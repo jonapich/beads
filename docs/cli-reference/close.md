@@ -34,6 +34,21 @@ A parent whose closed children still await the user's sign-off (pending or
 disputed) stays open until they are approved or handed off; --force closes it
 anyway with a warning.
 
+--commit &lt;rev&gt; records the commit the work landed in as a typed commit link on
+every closed issue (see bd link add --kind commit), with the branch it was made
+on and the git repo it lives in. The revision is resolved to its full hash and
+checked before anything is closed, so a bad one closes nothing. Write the
+revision out (--commit HEAD); the branch defaults to the current one when it
+contains the commit (--branch overrides it). --commit-repo &lt;dir&gt; resolves the
+revision in another git repo, for a tracker whose commits live in child repos.
+Closing an already-closed issue with --commit adds a further commit link, so one
+issue can name a commit per repo. bd orphans --unmerged lists closed issues
+whose commit is not on the main branch yet.
+
+Examples:
+  bd close bd-12 --commit HEAD
+  bd close bd-12 --commit HEAD --commit-repo ../app
+
 ```
 bd close [id...] [flags]
 ```
@@ -43,7 +58,10 @@ bd close [id...] [flags]
 **Flags:**
 
 ```
+      --branch string                Branch recorded with --commit (default: the current branch, when it contains the commit)
       --claim-next                   Automatically claim the next highest priority available issue
+      --commit string                Record this commit as a typed commit link on each closed issue (resolved in --commit-repo; e.g. HEAD)
+      --commit-repo string           Git repo --commit is resolved in (default: the current directory)
       --continue                     Auto-advance to next step in molecule
   -f, --force                        Force close pinned issues, unsatisfied gates, open children, or children awaiting sign-off
       --if-revision bd show --json   Apply the write only if the issue's current revision equals this value (the decimal int64 from bd show --json's "revision" field). One id only: refused before any write when combined with more than one issue id. A mismatch writes nothing and exits 13 (vs 1 for other failures).

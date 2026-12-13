@@ -42,6 +42,10 @@ approval --revise --wait-on &lt;kind&gt;) and it is still waiting, the same writ
 also puts it back to pending approval in the user's queue, so link the artifact
 last.
 
+A commit link can also carry the branch and the git repo the commit lives in.
+bd close --commit records them (and bd orphans --unmerged reads them); adding
+the same commit again here keeps them.
+
 --file stores a capture: it copies the file into captures/&lt;id&gt;/ under the
 tracker's beads directory (the main checkout's, also when run from a linked git
 worktree) and links it under kind capture, in one call. Running it again with

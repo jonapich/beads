@@ -37,6 +37,7 @@ changes below.
 | Fewer embedded Dolt engine opens per command: the reads behind `bd show --json` (ID lookup and detail), `bd list` (config, routing check and page) and auto-export each share one open, a second `bd` waiting on the lock retries after 50 ms instead of 500 ms, and auto-backup runs after write commands only, not after reads | [Configuration](/reference/configuration#auto-backup) |
 | `bd link add --file <path> [--force]` copies a capture into `captures/<id>/` under the tracker's beads directory (the main checkout's, also from a linked git worktree) and adds the `capture` link in the same call, ending a `--wait-on capture` | [Agent Working Memory](/multi-agent/agent-memory#storing-a-capture-file) |
 | `bd stale --idle <duration>` (e.g. `45m`, `3h`) lists in-progress issues with no activity for that long, counting the last update, the lease heartbeat and the last comment, stalest first; `--json` rows add `stage`, `claim_session`, `last_activity`, `idle` and `idle_seconds`. `bd stale --days` is unchanged | [Agent Working Memory](/multi-agent/agent-memory#spotting-an-abandoned-claim) |
+| `bd close --commit <rev> [--branch <name>] [--commit-repo <dir>]` records the commit a bead landed in as a `commit` link carrying the full hash, branch and repo, and `bd orphans --unmerged [--merged-into <ref>]` lists closed beads whose commit is not yet reachable from the main branch (local refs only) | [Agent Working Memory](/multi-agent/agent-memory#recording-the-commit-a-bead-landed-in) |
 
 ## How these docs stay current
 

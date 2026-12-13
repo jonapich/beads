@@ -105,9 +105,9 @@ bd list --has-link mock
 ```
 
 Links are stored as metadata arrays named `link.<kind>`, each entry
-`{url, note, at, by}`. Adding a URL that is already linked under that kind
-updates its note. Allowed kinds come from `link.kinds`. `bd link <id1> <id2>`
-still adds a dependency.
+`{url, note, at, by}` (a `commit` link adds `branch` and `repo`, see below).
+Adding a URL that is already linked under that kind updates its note. Allowed
+kinds come from `link.kinds`. `bd link <id1> <id2>` still adds a dependency.
 
 ### Storing a capture file
 
@@ -143,6 +143,74 @@ with `--url`; it takes one file per call, so each capture gets its own note.
 `captures/` is local to the checkout that holds the tracker. The files are not
 part of the Dolt database, so they do not sync to other clones, which see only
 the link.
+
+### Recording the commit a bead landed in
+
+An agent working on a lane (a linked git worktree on its own branch) can close
+its bead before the lane is merged. Record the commit at close, so the bead says
+where its work is and can be flagged until that commit reaches the main branch:
+
+```bash
+bd close bd-a1b2 --commit HEAD --reason "done on the lane"
+bd close bd-a1b2 --commit HEAD --commit-repo ../app   # a commit in another repo
+bd orphans --unmerged                                 # closed, but not on main yet
+# bd-a1b2: Fix the slider  c930826cb on lane2 not on main
+```
+
+`--commit <rev>` is resolved to the full commit hash before anything is closed,
+so a revision that is not a commit closes nothing. Write the revision out
+(`--commit HEAD`); a bare `--commit` is refused. It stores a `commit` link on
+every id the command closes: the entry is `{url, branch, repo, at, by}`, where
+`url` is the full hash (so `c930826` and the full hash are one link).
+
+- **`--branch <name>`** is the branch recorded. By default it is the current
+  branch, but only when that branch contains the commit, so closing from the
+  main checkout with a lane's hash does not record `main`. A detached `HEAD`
+  records none.
+- **`--commit-repo <dir>`** resolves the revision in another git repo (default:
+  the current directory), for a tracker whose commits live in child repos. The
+  link records that repo as a path relative to the tracker's project directory
+  (the parent of the beads directory). It is empty for the tracker's own repo,
+  and a lane maps to the main checkout's repo, so a lane's commit has no `repo`.
+- **Closing again adds a commit.** `bd close <id> --commit ...` on an
+  already-closed bead exits 0 and attaches one more link, which is how one bead
+  names a commit per repo. `bd link add --kind commit --url <hash>` on the same
+  hash keeps its branch and repo.
+- **`--json`** adds a `commit` object to each closed issue.
+
+Reachability is never stored, because merging a lane writes nothing to the
+tracker. `bd orphans --unmerged` works it out when asked: for each closed bead's
+commit link it runs `git merge-base --is-ancestor` in the recorded repo against
+that repo's main branch, using local refs only (bd never fetches). Main is git's
+default branch: the one `origin/HEAD` names, the local branch of that name
+before `origin/<name>`, then `main`, then `master`. A merge into the local main
+counts as landed before it is pushed. `--merged-into <ref>` checks against
+another ref instead.
+
+```bash
+bd orphans --unmerged --json
+# [{"issue_id":"bd-a1b2","title":"Fix the slider","status":"closed","closed_at":"...",
+#   "commits":[{"sha":"c930826cb...","branch":"lane2","main_ref":"main","state":"not_on_main"}]}]
+```
+
+A bead is listed when any of its commits is not on main. A commit that cannot be
+checked (its repo directory is missing, the hash is not in the repo, there is no
+main branch) is never listed: the count is printed on stderr, as `1 commit(s)
+not checked: child: repository directory not found`. Only hexadecimal hashes are
+checked; other `commit` urls (`owner/repo abc1234`, a GitHub URL) are skipped, and
+so is the free-text commit list of a sign-off. `--fix` and `--details` with
+`--unmerged`, and `--merged-into` without it, are refused.
+
+If writing the link fails after the close, the bead stays closed. The command
+warns on stderr with the call that repeats the write, with the same
+`--commit`, `--branch` and `--commit-repo` you gave, and exits non-zero. A batch summary then says
+`commit c930826cb not recorded on 1 of 2 closed issues`, and with `--json` the
+stderr line lists those ids under `commit_not_recorded`, apart from `failed`,
+which holds only the ids whose close was refused.
+
+A squash or rebase merge never makes the original hash reachable from main, so
+the bead stays listed. Remove the link (`bd link rm <id> --url <hash>`) and close
+it again with the landed commit (`bd close <id> --commit <rev>`).
 
 ## Handoff comments
 

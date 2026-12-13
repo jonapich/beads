@@ -506,6 +506,21 @@ A parent whose closed children still await the user's sign-off (pending or
 disputed) stays open until they are approved or handed off; --force closes it
 anyway with a warning.
 
+--commit &lt;rev&gt; records the commit the work landed in as a typed commit link on
+every closed issue (see bd link add --kind commit), with the branch it was made
+on and the git repo it lives in. The revision is resolved to its full hash and
+checked before anything is closed, so a bad one closes nothing. Write the
+revision out (--commit HEAD); the branch defaults to the current one when it
+contains the commit (--branch overrides it). --commit-repo &lt;dir&gt; resolves the
+revision in another git repo, for a tracker whose commits live in child repos.
+Closing an already-closed issue with --commit adds a further commit link, so one
+issue can name a commit per repo. bd orphans --unmerged lists closed issues
+whose commit is not on the main branch yet.
+
+Examples:
+  bd close bd-12 --commit HEAD
+  bd close bd-12 --commit HEAD --commit-repo ../app
+
 ```
 bd close [id...] [flags]
 ```
@@ -515,7 +530,10 @@ bd close [id...] [flags]
 **Flags:**
 
 ```
+      --branch string                Branch recorded with --commit (default: the current branch, when it contains the commit)
       --claim-next                   Automatically claim the next highest priority available issue
+      --commit string                Record this commit as a typed commit link on each closed issue (resolved in --commit-repo; e.g. HEAD)
+      --commit-repo string           Git repo --commit is resolved in (default: the current directory)
       --continue                     Auto-advance to next step in molecule
   -f, --force                        Force close pinned issues, unsatisfied gates, open children, or children awaiting sign-off
       --if-revision bd show --json   Apply the write only if the issue's current revision equals this value (the decimal int64 from bd show --json's "revision" field). One id only: refused before any write when combined with more than one issue id. A mismatch writes nothing and exits 13 (vs 1 for other failures).
@@ -1275,6 +1293,10 @@ ends the wait. When the user sent the issue back for exactly this kind (bd
 approval --revise --wait-on &lt;kind&gt;) and it is still waiting, the same write
 also puts it back to pending approval in the user's queue, so link the artifact
 last.
+
+A commit link can also carry the branch and the git repo the commit lives in.
+bd close --commit records them (and bd orphans --unmerged reads them); adding
+the same commit again here keeps them.
 
 --file stores a capture: it copies the file into captures/&lt;id&gt;/ under the
 tracker's beads directory (the main checkout's, also when run from a linked git
@@ -8809,11 +8831,23 @@ Identify orphaned issues - issues that are referenced in commit messages but rem
 
 This helps identify work that has been implemented but not formally closed.
 
+--unmerged reports the reverse: closed issues whose recorded commit (bd close
+--commit, or bd link add --kind commit) is not reachable from the main branch yet,
+for example a lane that closed its bead before the merge. Each commit is checked
+in the git repo it was recorded in, against git's default branch (a local main or
+master wins over origin's, so a merge not pushed yet counts as landed; nothing is
+fetched). --merged-into &lt;ref&gt; names another ref to check against. Commits whose
+repo or hash cannot be found are not flagged; their count is printed on stderr.
+A squash or rebase merge never makes the original hash reachable, so re-close the
+issue with the landed commit (bd link rm, then bd close --commit).
+
 Examples:
   bd orphans              # Show orphaned issues
   bd orphans --json       # Machine-readable output
   bd orphans --details    # Show full commit information
   bd orphans --fix        # Close orphaned issues with confirmation
+  bd orphans --unmerged   # Closed issues whose commit is not on main yet
+  bd orphans --unmerged --merged-into origin/main
   bd orphans --label theme:personal             # Only orphans with this label
   bd orphans --label-any theme:personal,theme:ventures  # Orphans with either label
 
@@ -8824,10 +8858,12 @@ bd orphans [flags]
 **Flags:**
 
 ```
-      --details             Show full commit information
-  -f, --fix                 Close orphaned issues with confirmation
-  -l, --label strings       Filter by labels (AND: must have ALL). Can combine with --label-any
-      --label-any strings   Filter by labels (OR: must have AT LEAST ONE). Can combine with --label
+      --details              Show full commit information
+  -f, --fix                  Close orphaned issues with confirmation
+  -l, --label strings        Filter by labels (AND: must have ALL). Can combine with --label-any
+      --label-any strings    Filter by labels (OR: must have AT LEAST ONE). Can combine with --label
+      --merged-into string   With --unmerged: check against this ref instead of the repo's default branch
+      --unmerged             List closed issues whose recorded commit (bd close --commit) is not on the main branch yet
 ```
 
 ### bd ready

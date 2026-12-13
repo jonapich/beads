@@ -94,6 +94,13 @@ func runCloseProxiedServer(cmd *cobra.Command, ctx context.Context, args []strin
 
 	in := gatherCloseProxiedInput(cmd)
 
+	// --commit is resolved and validated before anything is closed, so a bad
+	// revision closes nothing.
+	commitLink, err := closeCommitFromFlags(ctx, cmd)
+	if err != nil {
+		return HandleErrorRespectJSON("%v", err)
+	}
+
 	// A8 (beads#4682): a single-id compare-and-swap close bypasses the batch
 	// below entirely -- see close_if_revision.go for why BatchCloseItem
 	// cannot carry this guard.
@@ -112,7 +119,7 @@ func runCloseProxiedServer(cmd *cobra.Command, ctx context.Context, args []strin
 		if in.continueOn || in.suggestNext || in.claimNext {
 			return HandleErrorRespectJSON("--if-revision does not support --continue, --suggest-next, or --claim-next")
 		}
-		return runCloseProxiedIfRevision(ctx, args[0], reasonForCloseIndex(reasons, 0), in.force, in.session, *ifRevision)
+		return runCloseProxiedIfRevision(ctx, args[0], reasonForCloseIndex(reasons, 0), in.force, in.session, *ifRevision, commitLink)
 	}
 
 	if in.continueOn && len(args) > 1 {
@@ -166,6 +173,17 @@ func runCloseProxiedServer(cmd *cobra.Command, ctx context.Context, args []strin
 		}
 	}
 	failures := closeProxiedFailures(&pre, args)
+	// --commit: the link goes on every id that settled closed, an already-closed
+	// one included. A failed write is a warning and a failure entry, never an
+	// undone close.
+	var commitFailures []closeIDFailure
+	if commitLink != nil && len(outcomes) > 0 {
+		settled := make([]string, len(outcomes))
+		for i, o := range outcomes {
+			settled[i] = o.id
+		}
+		commitFailures = recordCloseCommit(ctx, settled, commitLink)
+	}
 	for _, w := range post.warnings {
 		fmt.Fprintf(os.Stderr, "Warning: %s\n", w)
 	}
@@ -214,6 +232,7 @@ func runCloseProxiedServer(cmd *cobra.Command, ctx context.Context, args []strin
 		for i, o := range outcomes {
 			closedIssues[i] = newClosedIssueJSON(o.after, o.autoClosedMol, o.autoCloseRefusal)
 		}
+		withCloseCommit(closedIssues, commitLink, commitFailures)
 		switch {
 		case len(post.unblocked) > 0:
 			_ = outputJSON(map[string]interface{}{"closed": closedIssues, "unblocked": post.unblocked})
@@ -226,8 +245,12 @@ func runCloseProxiedServer(cmd *cobra.Command, ctx context.Context, args []strin
 		}
 	}
 
-	if len(failures) > 0 {
-		return reportCloseFailures(failures, len(args), closeClaimedID(claimedNextIssue), in.jsonOut)
+	if len(failures) > 0 || len(commitFailures) > 0 {
+		commitSHA := ""
+		if commitLink != nil {
+			commitSHA = shortSHA(commitLink.Link.URL)
+		}
+		return reportCloseOutcome(failures, commitFailures, commitSHA, len(args), closeClaimedID(claimedNextIssue), in.jsonOut)
 	}
 	if len(args) > 0 && len(outcomes) == 0 {
 		return SilentExit()

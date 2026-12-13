@@ -52,7 +52,22 @@ in the molecule for you; add --no-auto to only show it.
 
 A parent whose closed children still await the user's sign-off (pending or
 disputed) stays open until they are approved or handed off; --force closes it
-anyway with a warning.`,
+anyway with a warning.
+
+--commit <rev> records the commit the work landed in as a typed commit link on
+every closed issue (see bd link add --kind commit), with the branch it was made
+on and the git repo it lives in. The revision is resolved to its full hash and
+checked before anything is closed, so a bad one closes nothing. Write the
+revision out (--commit HEAD); the branch defaults to the current one when it
+contains the commit (--branch overrides it). --commit-repo <dir> resolves the
+revision in another git repo, for a tracker whose commits live in child repos.
+Closing an already-closed issue with --commit adds a further commit link, so one
+issue can name a commit per repo. bd orphans --unmerged lists closed issues
+whose commit is not on the main branch yet.
+
+Examples:
+  bd close bd-12 --commit HEAD
+  bd close bd-12 --commit HEAD --commit-repo ../app`,
 	// Refuse a missing ID in argument validation, before root's
 	// PersistentPreRunE can open the store, migrate, or auto-import
 	// (bd-m00pb); see updateCmd for the full rationale.
@@ -97,6 +112,13 @@ anyway with a warning.`,
 			return HandleErrorRespectJSON("%v", err)
 		}
 
+		// --commit is resolved and validated here, before anything is closed, so
+		// a bad revision closes nothing.
+		commitLink, err := closeCommitFromFlags(rootCtx, cmd)
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+
 		force, _ := cmd.Flags().GetBool("force")
 		continueFlag, _ := cmd.Flags().GetBool("continue")
 		noAuto, _ := cmd.Flags().GetBool("no-auto")
@@ -129,7 +151,7 @@ anyway with a warning.`,
 			if continueFlag || suggestNext || claimNext {
 				return HandleErrorRespectJSON("--if-revision does not support --continue, --suggest-next, or --claim-next")
 			}
-			return runCloseDirectIfRevision(ctx, args[0], reasonForCloseIndex(reasons, 0), force, session, *ifRevision)
+			return runCloseDirectIfRevision(ctx, args[0], reasonForCloseIndex(reasons, 0), force, session, *ifRevision, commitLink)
 		}
 
 		opsCtx, err := issueOpsContext(ctx)
@@ -200,6 +222,8 @@ anyway with a warning.`,
 		alreadyClosed := 0
 		var failures []closeIDFailure
 		firstSettledID := ""
+		// The ids that settled closed, for --commit's link.
+		var settledIDs []string
 		// The roots noticeUnservedMoleculeAutoClose already named, so a batch
 		// that closes several steps of one molecule names it once.
 		unservedRoots := map[string]bool{}
@@ -281,6 +305,7 @@ anyway with a warning.`,
 			if firstSettledID == "" {
 				firstSettledID = id
 			}
+			settledIDs = append(settledIDs, id)
 
 			// The operation's own post-state snapshot is what gets reported. A
 			// real close and an idempotent no-op both report the closed issue
@@ -299,6 +324,18 @@ anyway with a warning.`,
 			} else {
 				debug.PrintNormal("%s Closed %s: %s\n", ui.RenderPass("✓"), printedFeedbackID(id, issueTitleOrEmpty(issue)), reason)
 			}
+		}
+
+		// --commit: record the commit link on every id that settled closed, an
+		// already-closed one included (re-closing is how a second commit is
+		// attached). The link write is separate from the close, so a failure is a
+		// warning plus a failure entry, never an undone close.
+		var commitFailures []closeIDFailure
+		commitSHA := ""
+		if commitLink != nil {
+			commitSHA = shortSHA(commitLink.Link.URL)
+			commitFailures = recordCloseCommit(ctx, settledIDs, commitLink)
+			withCloseCommit(closedIssues, commitLink, commitFailures)
 		}
 
 		// A close command "succeeds" for its user-facing, retry-safe contracts when it
@@ -327,10 +364,13 @@ anyway with a warning.`,
 			unblocked, err := postCloseStore.GetNewlyUnblockedByClose(ctx, resolvedIDs[0])
 			if err == nil && len(unblocked) > 0 {
 				if jsonOutput {
-					return outputJSON(map[string]interface{}{
+					if err := outputJSON(map[string]interface{}{
 						"closed":    closedIssues,
 						"unblocked": unblocked,
-					})
+					}); err != nil {
+						return err
+					}
+					return closeCommitExit(failures, commitFailures, commitSHA, len(resolvedIDs), jsonOutput)
 				}
 				printNewlyUnblocked(unblocked)
 			}
@@ -357,10 +397,13 @@ anyway with a warning.`,
 					mutatedStores[postCloseStore] = append(mutatedStores[postCloseStore], result.NextStep.ID)
 				}
 				if jsonOutput {
-					return outputJSON(map[string]interface{}{
+					if err := outputJSON(map[string]interface{}{
 						"closed":   closedIssues,
 						"continue": result,
-					})
+					}); err != nil {
+						return err
+					}
+					return closeCommitExit(failures, commitFailures, commitSHA, len(resolvedIDs), jsonOutput)
 				}
 				PrintContinueResult(result)
 			}
@@ -435,8 +478,8 @@ anyway with a warning.`,
 		}
 
 		totalAttempted := len(resolvedIDs)
-		if len(failures) > 0 {
-			return reportCloseFailures(failures, totalAttempted, closeClaimedID(claimedNextIssue), jsonOutput)
+		if len(failures) > 0 || len(commitFailures) > 0 {
+			return reportCloseOutcome(failures, commitFailures, commitSHA, totalAttempted, closeClaimedID(claimedNextIssue), jsonOutput)
 		}
 		if totalAttempted > 0 && closedCount == 0 && alreadyClosed == 0 {
 			return SilentExit()
@@ -461,6 +504,16 @@ func closeClaimedID(claimed *types.Issue) string {
 		return ""
 	}
 	return claimed.ID
+}
+
+// closeCommitExit is what a close that already printed its --json result ends
+// with: nil, or the non-zero exit and report when a close was refused or a commit
+// link was not recorded.
+func closeCommitExit(failures, commitFailures []closeIDFailure, commitSHA string, total int, jsonOut bool) error {
+	if len(failures) == 0 && len(commitFailures) == 0 {
+		return nil
+	}
+	return reportCloseOutcome(failures, commitFailures, commitSHA, total, "", jsonOut)
 }
 
 // reportCloseFailures emits the partial-failure summary both close routes end
@@ -489,7 +542,25 @@ func closeClaimedID(claimed *types.Issue) string {
 // not roll it back, so the report names it rather than pretending it did not
 // happen.
 func reportCloseFailures(failures []closeIDFailure, total int, claimedNextID string, jsonOut bool) error {
-	msg := fmt.Sprintf("%d of %d issues failed to close", len(failures), total)
+	return reportCloseOutcome(failures, nil, "", total, claimedNextID, jsonOut)
+}
+
+// reportCloseOutcome is reportCloseFailures for a close that also had --commit:
+// commitFailures are the ids that closed but whose commit link was not written
+// (commitSHA names the commit). They are reported apart from failures, because
+// those issues are closed: a caller reading "failed" to retry closes must not
+// see them there. In --json they are "commit_not_recorded", and "failed" holds
+// the close refusals only (always present, [] when there are none).
+func reportCloseOutcome(failures, commitFailures []closeIDFailure, commitSHA string, total int, claimedNextID string, jsonOut bool) error {
+	var msg string
+	switch {
+	case len(commitFailures) == 0:
+		msg = fmt.Sprintf("%d of %d issues failed to close", len(failures), total)
+	case len(failures) == 0:
+		msg = fmt.Sprintf("commit %s not recorded on %d of %d closed issues", commitSHA, len(commitFailures), total)
+	default:
+		msg = fmt.Sprintf("%d of %d issues failed to close; commit %s not recorded on %d", len(failures), total, commitSHA, len(commitFailures))
+	}
 
 	if !jsonOut {
 		if total <= 1 {
@@ -502,9 +573,15 @@ func reportCloseFailures(failures []closeIDFailure, total int, claimedNextID str
 		return SilentExit()
 	}
 
+	if failures == nil {
+		failures = []closeIDFailure{}
+	}
 	inner := map[string]interface{}{
 		"error":  msg,
 		"failed": failures,
+	}
+	if len(commitFailures) > 0 {
+		inner["commit_not_recorded"] = commitFailures
 	}
 	if claimedNextID != "" {
 		inner["claimed"] = claimedNextID
@@ -545,6 +622,9 @@ func init() {
 	closeCmd.Flags().Bool("suggest-next", false, "Show newly unblocked issues after closing")
 	closeCmd.Flags().Bool("claim-next", false, "Automatically claim the next highest priority available issue")
 	closeCmd.Flags().String("session", "", "Claude Code session ID (or set CLAUDE_SESSION_ID env var)")
+	closeCmd.Flags().String("commit", "", "Record this commit as a typed commit link on each closed issue (resolved in --commit-repo; e.g. HEAD)")
+	closeCmd.Flags().String("branch", "", "Branch recorded with --commit (default: the current branch, when it contains the commit)")
+	closeCmd.Flags().String("commit-repo", "", "Git repo --commit is resolved in (default: the current directory)")
 	// A8 (beads#4682): bypasses the N-id batch above for a single guarded close.
 	closeCmd.Flags().String("if-revision", "", ifRevisionFlagHelp)
 	closeCmd.ValidArgsFunction = issueIDCompletion
@@ -821,6 +901,8 @@ type closedIssueJSON struct {
 	*types.Issue
 	AutoClosedMolecule       *types.Issue `json:"auto_closed_molecule,omitempty"`
 	MoleculeAutoCloseRefusal string       `json:"molecule_auto_close_refusal,omitempty"`
+	// Commit is the commit link --commit recorded on this issue.
+	Commit *typedLink `json:"commit,omitempty"`
 }
 
 // newClosedIssueJSON is closed's entry. The auto-closed root drops its

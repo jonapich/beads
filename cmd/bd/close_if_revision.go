@@ -26,7 +26,9 @@ import (
 // CloseRequest.ExpectedVersion was built for. requireSingleIfRevisionID has
 // already refused more than one id by the time this runs, so there is no
 // batch to preserve here.
-func runCloseDirectIfRevision(ctx context.Context, id, reason string, force bool, session string, expectedVersion int64) error {
+//
+// commit, when not nil, is the --commit link to record once the close has landed.
+func runCloseDirectIfRevision(ctx context.Context, id, reason string, force bool, session string, expectedVersion int64, commit *closeCommit) error {
 	result, err := resolveAndGetIssueForMutation(ctx, store, id)
 	if err != nil {
 		// A concurrent `bd delete` that commits before this resolution is
@@ -95,14 +97,34 @@ func runCloseDirectIfRevision(ctx context.Context, id, reason string, force bool
 	}
 	SetLastTouchedID(result.ResolvedID)
 
-	reportClosedIfRevisionResult(result.ResolvedID, reason, preCloseStatus, closeResult)
+	recorded, commitFailures := recordIfRevisionCommit(ctx, result.ResolvedID, commit)
+	reportClosedIfRevisionResult(result.ResolvedID, reason, preCloseStatus, closeResult, recorded)
+	if len(commitFailures) > 0 {
+		return reportCloseOutcome(nil, commitFailures, shortSHA(commit.Link.URL), 1, "", jsonOutput)
+	}
 	return nil
+}
+
+// recordIfRevisionCommit records --commit's link on the one issue a guarded close
+// settled, and returns the link to show in the report (nil when none was asked
+// for or the write failed) with the failures.
+func recordIfRevisionCommit(ctx context.Context, id string, commit *closeCommit) (*typedLink, []closeIDFailure) {
+	if commit == nil {
+		return nil, nil
+	}
+	failures := recordCloseCommit(ctx, []string{id}, commit)
+	if len(failures) > 0 {
+		return nil, failures
+	}
+	shown := commit.Link
+	shown.Kind = linkKindCommit
+	return &shown, nil
 }
 
 // runCloseProxiedIfRevision is runCloseDirectIfRevision's proxied-server twin:
 // the same single-id bypass, reached through issueops.Lifecycle via
 // proxiedIssueLifecycle rather than a routed store.
-func runCloseProxiedIfRevision(ctx context.Context, id, reason string, force bool, session string, expectedVersion int64) error {
+func runCloseProxiedIfRevision(ctx context.Context, id, reason string, force bool, session string, expectedVersion int64, commit *closeCommit) error {
 	ops, err := proxiedIssueLifecycle()
 	if err != nil {
 		return HandleError("%v", err)
@@ -149,7 +171,11 @@ func runCloseProxiedIfRevision(ctx context.Context, id, reason string, force boo
 	reportMoleculeAutoClose(closeResult.AutoClosedMolecule, closeResult.MoleculeAutoCloseRefusal)
 
 	SetLastTouchedID(id)
-	reportClosedIfRevisionResult(id, reason, preCloseStatus, closeResult)
+	recorded, commitFailures := recordIfRevisionCommit(ctx, id, commit)
+	reportClosedIfRevisionResult(id, reason, preCloseStatus, closeResult, recorded)
+	if len(commitFailures) > 0 {
+		return reportCloseOutcome(nil, commitFailures, shortSHA(commit.Link.URL), 1, "", jsonOutput)
+	}
 	return nil
 }
 
@@ -173,7 +199,7 @@ func runCloseProxiedIfRevision(ctx context.Context, id, reason string, force boo
 // this single-id guarded close does not have. Reusing that gating here would
 // contradict two independently pinned, reasoned invariants rather than fix a
 // bug; flagged for human review instead of changed unilaterally.
-func reportClosedIfRevisionResult(id, reason, preCloseStatus string, closeResult issueops.CloseResult) {
+func reportClosedIfRevisionResult(id, reason, preCloseStatus string, closeResult issueops.CloseResult, commit *typedLink) {
 	closedIssue := closeResult.Issue
 	if closedIssue != nil {
 		closedIssue.Dependencies = nil
@@ -183,7 +209,9 @@ func reportClosedIfRevisionResult(id, reason, preCloseStatus string, closeResult
 	}
 	if jsonOutput {
 		if closedIssue != nil {
-			_ = outputJSON([]closedIssueJSON{newClosedIssueJSON(closedIssue, closeResult.AutoClosedMolecule, closeResult.MoleculeAutoCloseRefusal)})
+			entry := newClosedIssueJSON(closedIssue, closeResult.AutoClosedMolecule, closeResult.MoleculeAutoCloseRefusal)
+			entry.Commit = commit
+			_ = outputJSON([]closedIssueJSON{entry})
 		}
 		return
 	}

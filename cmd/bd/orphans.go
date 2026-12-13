@@ -34,11 +34,23 @@ var orphansCmd = &cobra.Command{
 
 This helps identify work that has been implemented but not formally closed.
 
+--unmerged reports the reverse: closed issues whose recorded commit (bd close
+--commit, or bd link add --kind commit) is not reachable from the main branch yet,
+for example a lane that closed its bead before the merge. Each commit is checked
+in the git repo it was recorded in, against git's default branch (a local main or
+master wins over origin's, so a merge not pushed yet counts as landed; nothing is
+fetched). --merged-into <ref> names another ref to check against. Commits whose
+repo or hash cannot be found are not flagged; their count is printed on stderr.
+A squash or rebase merge never makes the original hash reachable, so re-close the
+issue with the landed commit (bd link rm, then bd close --commit).
+
 Examples:
   bd orphans              # Show orphaned issues
   bd orphans --json       # Machine-readable output
   bd orphans --details    # Show full commit information
   bd orphans --fix        # Close orphaned issues with confirmation
+  bd orphans --unmerged   # Closed issues whose commit is not on main yet
+  bd orphans --unmerged --merged-into origin/main
   bd orphans --label theme:personal             # Only orphans with this label
   bd orphans --label-any theme:personal,theme:ventures  # Orphans with either label`,
 	SilenceUsage:  true,
@@ -57,6 +69,22 @@ Examples:
 		labelsAny = utils.NormalizeLabels(labelsAny)
 		fix, _ := cmd.Flags().GetBool("fix")
 		details, _ := cmd.Flags().GetBool("details")
+		unmerged, _ := cmd.Flags().GetBool("unmerged")
+		mergedInto, _ := cmd.Flags().GetString("merged-into")
+		mergedInto = strings.TrimSpace(mergedInto)
+
+		if mergedInto != "" && !unmerged {
+			return HandleErrorRespectJSON("--merged-into only applies with --unmerged")
+		}
+		if unmerged {
+			if fix {
+				return HandleErrorRespectJSON("--fix does not apply with --unmerged: a closed issue whose commit is not on main yet is not closed by bd orphans")
+			}
+			if details {
+				return HandleErrorRespectJSON("--details does not apply with --unmerged")
+			}
+			return runOrphansUnmerged(rootCtx, labels, labelsAny, mergedInto)
+		}
 
 		if usesProxiedServer() {
 			return runOrphansProxiedServer(rootCtx, labels, labelsAny, fix, details)
@@ -172,6 +200,21 @@ func (p *doltStoreProvider) GetIssuePrefix() string {
 	return prefix
 }
 
+// closedCommitIssues returns the closed issues that carry at least one commit
+// link (metadata link.commit), for bd orphans --unmerged.
+func closedCommitIssues(ctx context.Context, labels, labelsAny []string) ([]*types.Issue, error) {
+	if store == nil {
+		return nil, fmt.Errorf("no database available")
+	}
+	closed := types.StatusClosed
+	return store.SearchIssues(ctx, "", types.IssueFilter{
+		Status:         &closed,
+		Labels:         labels,
+		LabelsAny:      labelsAny,
+		HasMetadataKey: metaLinkPrefix + linkKindCommit,
+	})
+}
+
 // getIssueProviderFn is the function used to create an IssueProvider.
 // It is a variable so tests can substitute a mock without needing a real store.
 var getIssueProviderFn = func(labels, labelsAny []string) (types.IssueProvider, func(), error) {
@@ -227,6 +270,8 @@ func closeIssue(issueID string) error {
 func init() {
 	orphansCmd.Flags().BoolP("fix", "f", false, "Close orphaned issues with confirmation")
 	orphansCmd.Flags().Bool("details", false, "Show full commit information")
+	orphansCmd.Flags().Bool("unmerged", false, "List closed issues whose recorded commit (bd close --commit) is not on the main branch yet")
+	orphansCmd.Flags().String("merged-into", "", "With --unmerged: check against this ref instead of the repo's default branch")
 	orphansCmd.Flags().StringSliceP("label", "l", []string{}, "Filter by labels (AND: must have ALL). Can combine with --label-any")
 	orphansCmd.Flags().StringSlice("label-any", []string{}, "Filter by labels (OR: must have AT LEAST ONE). Can combine with --label")
 	rootCmd.AddCommand(orphansCmd)

@@ -280,12 +280,20 @@ func issueStage(meta json.RawMessage) (stage, changedAt string) {
 
 // typedLink is one entry of a link.<kind> metadata array. Kind is not stored
 // in the entry (the key names it) but is filled in on the way out.
+//
+// Branch and Repo belong to kind commit (bd close --commit): the branch the
+// commit was made on, and the git repo it lives in, relative to the tracker's
+// project directory ("" is the tracker's own repo). Entries round-trip through
+// this struct on every bd link add and rm, so a field it lacked would be
+// dropped from the entry on the next edit.
 type typedLink struct {
-	Kind string `json:"kind,omitempty"`
-	URL  string `json:"url"`
-	Note string `json:"note,omitempty"`
-	At   string `json:"at,omitempty"`
-	By   string `json:"by,omitempty"`
+	Kind   string `json:"kind,omitempty"`
+	URL    string `json:"url"`
+	Note   string `json:"note,omitempty"`
+	At     string `json:"at,omitempty"`
+	By     string `json:"by,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	Repo   string `json:"repo,omitempty"`
 }
 
 func validateLinkKind(kind string) error {
